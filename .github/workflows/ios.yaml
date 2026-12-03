@@ -43,7 +43,6 @@ jobs:
       runner-profile: hosted
 
   verify-unsigned:
-    needs: test
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify-unsigned')
     uses: gpdl49/ios-shared/.github/workflows/ios-release.yml@227b7946a2d176425eb919fc32f4e697e0208d80
     with:

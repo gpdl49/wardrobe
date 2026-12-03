@@ -5,13 +5,19 @@ import SharedOIDC
 actor TokenStore: TokenProvider {
 	private let client: any WardrobeOIDC
 	private let keychain: any KeychainStorage
+	private let onSessionEnded: @MainActor @Sendable () -> Void
 	private var tokens: OIDCCredentials?
 	private var generation = 0
 	private var refreshTask: Task<OIDCCredentials, any Error>?
 
-	init(client: any WardrobeOIDC, keychain: any KeychainStorage) {
+	init(
+		client: any WardrobeOIDC,
+		keychain: any KeychainStorage,
+		onSessionEnded: @escaping @MainActor @Sendable () -> Void = {}
+	) {
 		self.client = client
 		self.keychain = keychain
+		self.onSessionEnded = onSessionEnded
 	}
 
 	func validToken() async throws -> String {
@@ -33,6 +39,7 @@ actor TokenStore: TokenProvider {
 		if let refreshTask { return try await refreshTask.value }
 		guard let current = tokens, current.refreshToken != nil else {
 			try? clear()
+			await onSessionEnded()
 			throw APIError.signedOut
 		}
 
@@ -56,6 +63,7 @@ actor TokenStore: TokenProvider {
 		} catch OIDCError.invalidGrant {
 			guard generation == startedAt else { throw CancellationError() }
 			try? clear()
+			await onSessionEnded()
 			throw APIError.signedOut
 		}
 	}

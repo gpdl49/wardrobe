@@ -76,4 +76,15 @@ import Testing
 		#expect(session.state == .signedOut)
 		#expect(try keychain.readTokens() == nil)
 	}
+
+	@Test func backgroundRefreshEndsSessionOnInvalidGrant() async throws {
+		let client = FixtureOIDC { _ in throw OIDCError.invalidGrant }
+		let keychain = InMemoryKeychainStorage(initialTokens: credentials(expiresAt: .now.addingTimeInterval(60)))
+		let session = AuthSession(config: config, presenter: TestBrowser(), keychain: keychain, client: client)
+		await session.restore()
+		#expect(session.claims?.sub == "fixture-sub")
+		await #expect(throws: APIError.signedOut) { try await session.tokens.validToken() }
+		#expect(session.state == .signedOut)
+		#expect(try keychain.readTokens() == nil)
+	}
 }

@@ -72,9 +72,13 @@ public final class AuthSession {
 		self.presenter = presenter
 		self.client = client
 		self.isStatic = false
-		let store = TokenStore(client: client, keychain: keychain)
+		let sessionEnd = SessionEndRelay()
+		let store = TokenStore(client: client, keychain: keychain) {
+			sessionEnd.session?.state = .signedOut
+		}
 		self.tokenStore = store
 		self.tokens = store
+		sessionEnd.session = self
 	}
 
 	/// Signed in without OIDC for previews, fixtures, and DEBUG local server runs.
@@ -162,4 +166,9 @@ public final class AuthSession {
 		if case .signedIn(let claims) = state { return claims }
 		return nil
 	}
+}
+
+@MainActor
+private final class SessionEndRelay {
+	weak var session: AuthSession?
 }
