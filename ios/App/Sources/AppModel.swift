@@ -118,12 +118,15 @@ extension AppModel {
 			if let i = args.firstIndex(of: "-devServer"), i + 1 < args.count, let url = URL(string: args[i + 1]) {
 				var dev = config
 				dev.baseURL = url
+				dev.apiBaseURL = url
 				let auth = AuthSession(config: dev, signedInAs: devClaims)
-				return AppModel(config: dev, auth: auth, api: LiveWardrobeAPI(baseURL: url, tokens: auth.tokens), storageRoot: storage.appending(path: "dev"))
+				return AppModel(config: dev, auth: auth, api: LiveWardrobeAPI(
+					baseURL: dev.apiBaseURL, tokens: auth.tokens, storageOrigin: URL(string: "http://localhost:9000")!
+				), storageRoot: storage.appending(path: "dev"))
 			}
 		#endif
 		let auth = AuthSession(config: config, presenter: WebAuthenticationPresenter())
-		return AppModel(config: config, auth: auth, api: LiveWardrobeAPI(baseURL: config.baseURL, tokens: auth.tokens), storageRoot: storage)
+		return AppModel(config: config, auth: auth, api: LiveWardrobeAPI(baseURL: config.apiBaseURL, tokens: auth.tokens), storageRoot: storage)
 	}
 
 	static let devClaims = AuthClaims(sub: "dev", email: "dev@localhost", preferredUsername: "dev", groups: ["wardrobe"], expiresAt: .distantFuture)

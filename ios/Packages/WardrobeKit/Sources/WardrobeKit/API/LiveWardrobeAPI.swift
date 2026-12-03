@@ -9,25 +9,32 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 	private let apiSession: URLSession
 	private let s3Session: URLSession
 	private let userAgent: String
+	private let storageOrigin: URL
 
 	/// - Parameters:
-	///   - baseURL: e.g. https://wardrobe.vidur.xyz (no trailing /api).
+	///   - baseURL: API origin, e.g. https://wardrobe-api.vidur.xyz.
 	///   - tokens: bearer tokens; `StaticTokenProvider` for `AUTH_MODE=dev`.
 	///   - configuration: injected in tests (URLProtocol stubs).
-	public init(baseURL: URL, tokens: any TokenProvider, configuration: URLSessionConfiguration = .default) {
+	public init(
+		baseURL: URL,
+		tokens: any TokenProvider,
+		configuration: URLSessionConfiguration = .ephemeral,
+		storageOrigin: URL = URL(string: "https://centerpoint-wardrobe-photos.s3.eu-central-1.amazonaws.com")!
+	) {
 		self.baseURL = baseURL
 		self.tokens = tokens
+		self.storageOrigin = storageOrigin
 		self.userAgent = UserAgent.format()
 
-		let apiConfig = configuration.copy() as! URLSessionConfiguration
+		let apiConfig = credentialFreeConfiguration(from: configuration)
 		apiConfig.timeoutIntervalForRequest = 30
 		apiConfig.timeoutIntervalForResource = 30
 		self.apiSession = URLSession(configuration: apiConfig, delegate: RedirectStopDelegate(), delegateQueue: nil)
 
-		let s3Config = configuration.copy() as! URLSessionConfiguration
+		let s3Config = credentialFreeConfiguration(from: configuration)
 		s3Config.timeoutIntervalForRequest = 120
 		s3Config.timeoutIntervalForResource = 120
-		self.s3Session = URLSession(configuration: s3Config, delegate: nil, delegateQueue: nil)
+		self.s3Session = URLSession(configuration: s3Config, delegate: RedirectStopDelegate(), delegateQueue: nil)
 	}
 
 	// MARK: - Me & Health
@@ -38,7 +45,7 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 
 	public func health() async throws -> Bool {
 		let (_, response) = try await send(method: "GET", path: "/api/healthz", requiresAuth: false)
-		return response.statusCode == 200
+		return (200...299).contains(response.statusCode)
 	}
 
 	// MARK: - Locations
@@ -144,11 +151,17 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 	}
 
 	public func uploadPhoto(_ data: Data, to url: URL, headers: [String: String]) async throws {
+		try validateStorageURL(url)
 		var request = URLRequest(url: url)
+		request.httpShouldHandleCookies = false
 		request.httpMethod = "PUT"
 		request.timeoutInterval = 120
 		request.httpBody = data
 		for (key, value) in headers {
+			let name = key.lowercased()
+			guard name == "content-type" || name.hasPrefix("x-amz-") else {
+				throw APIError(status: 0, error: "bad_response", message: "Unexpected storage upload header")
+			}
 			request.setValue(value, forHTTPHeaderField: key)
 		}
 
@@ -203,18 +216,32 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 		if response.statusCode == 404 {
 			return nil
 		}
-		if (300...399).contains(response.statusCode) {
-			guard let location = response.value(forHTTPHeaderField: "Location"),
-				  let url = URL(string: location, relativeTo: baseURL)?.absoluteURL else {
-				throw APIError(status: response.statusCode, error: "bad_response", message: "Missing or invalid Location header")
-			}
-			return url
+		guard response.statusCode == 302,
+			  let location = response.value(forHTTPHeaderField: "Location"),
+			  let url = URL(string: location) else {
+			throw APIError(status: response.statusCode, error: "bad_response", message: "Expected a presigned photo URL")
 		}
-		if let location = response.value(forHTTPHeaderField: "Location"),
-		   let url = URL(string: location, relativeTo: baseURL)?.absoluteURL {
-			return url
+		try validateStorageURL(url)
+		return url
+	}
+
+	private func validateStorageURL(_ url: URL) throws {
+		let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+		let queryItems = parts?.queryItems ?? []
+		let algorithms = queryItems.filter { $0.name == "X-Amz-Algorithm" }
+		let signatures = queryItems.filter { $0.name == "X-Amz-Signature" }
+		guard parts?.scheme == storageOrigin.scheme,
+			  parts?.host?.lowercased() == storageOrigin.host?.lowercased(),
+			  parts?.port == storageOrigin.port,
+			  parts?.user == nil, parts?.password == nil, parts?.fragment == nil,
+			  let path = parts?.path, !path.isEmpty, path != "/",
+			  algorithms.count == 1, algorithms[0].value == "AWS4-HMAC-SHA256",
+			  signatures.count == 1,
+			  let signature = signatures[0].value,
+			  signature.utf8.count == 64,
+			  signature.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+			throw APIError(status: 0, error: "bad_response", message: "Invalid presigned storage URL")
 		}
-		throw APIError(status: response.statusCode, error: "bad_response", message: "Expected 302 redirect for photo variant")
 	}
 
 	// MARK: - Sessions
@@ -397,15 +424,8 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 			token: token
 		)
 
-		if requiresAuth, let currentToken = token, isAuthFailure(response: response, data: data, isPhotoVariantRedirect: isPhotoVariantRedirect) {
-			let newToken: String
-			do {
-				newToken = try await tokens.refreshAfterRejection(of: currentToken)
-			} catch let apiError as APIError {
-				throw apiError
-			} catch {
-				throw APIError.signedOut
-			}
+		if let currentToken = token, response.statusCode == 401 {
+			let newToken = try await tokens.refreshAfterRejection(of: currentToken)
 
 			let (retryData, retryResponse) = try await performRequest(
 				method: method,
@@ -416,7 +436,7 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 				token: newToken
 			)
 
-			if isAuthFailure(response: retryResponse, data: retryData, isPhotoVariantRedirect: isPhotoVariantRedirect) {
+			if retryResponse.statusCode == 401 {
 				throw APIError.signedOut
 			}
 
@@ -481,23 +501,6 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 		}
 	}
 
-	private func isAuthFailure(response: HTTPURLResponse, data: Data, isPhotoVariantRedirect: Bool) -> Bool {
-		let statusCode = response.statusCode
-		if statusCode == 401 {
-			return true
-		}
-		if (300...399).contains(statusCode) && !isPhotoVariantRedirect {
-			return true
-		}
-		if statusCode == 403 {
-			if let body = try? JSONDecoder().decode(APIErrorBody.self, from: data), !body.error.isEmpty {
-				return false
-			}
-			return true
-		}
-		return false
-	}
-
 	private func validateResponse(response: HTTPURLResponse, data: Data, isPhotoVariantRedirect: Bool) throws {
 		let statusCode = response.statusCode
 		if (200...299).contains(statusCode) {
@@ -519,7 +522,7 @@ public final class LiveWardrobeAPI: WardrobeAPI, Sendable {
 	}
 }
 
-private final class RedirectStopDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectStopDelegate: NSObject, URLSessionTaskDelegate, Sendable {
 	func urlSession(
 		_ session: URLSession,
 		task: URLSessionTask,
@@ -529,6 +532,15 @@ private final class RedirectStopDelegate: NSObject, URLSessionTaskDelegate, Send
 	) {
 		completionHandler(nil)
 	}
+}
+
+func credentialFreeConfiguration(from configuration: URLSessionConfiguration = .ephemeral) -> URLSessionConfiguration {
+	let copy = configuration.copy() as! URLSessionConfiguration
+	copy.httpCookieStorage = nil
+	copy.httpShouldSetCookies = false
+	copy.urlCredentialStorage = nil
+	copy.httpAdditionalHeaders = nil
+	return copy
 }
 
 /// A fixed token: for `AUTH_MODE=dev` servers (which ignore it) and tests.

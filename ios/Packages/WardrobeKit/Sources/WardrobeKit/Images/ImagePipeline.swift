@@ -22,12 +22,15 @@ public actor ImagePipeline {
 		api: any WardrobeAPI,
 		cacheDirectory: URL,
 		maxDiskBytes: Int = 500 * 1024 * 1024,
-		session: URLSession = .shared
+		session: URLSession? = nil
 	) {
 		self.api = api
 		self.cacheDirectory = cacheDirectory
 		self.maxDiskBytes = maxDiskBytes
-		self.session = session
+		self.session = session ?? URLSession(
+			configuration: credentialFreeConfiguration(),
+			delegate: RedirectStopDelegate(), delegateQueue: nil
+		)
 
 		let cache = NSCache<NSString, NSData>()
 		cache.countLimit = 200
@@ -113,6 +116,7 @@ public actor ImagePipeline {
 		// Fetch from presigned URL without auth headers
 		var request = URLRequest(url: presignedURL)
 		request.httpMethod = "GET"
+		request.httpShouldHandleCookies = false
 		request.timeoutInterval = 30
 
 		var (data, response): (Data, URLResponse)
@@ -135,6 +139,7 @@ public actor ImagePipeline {
 
 			var retryRequest = URLRequest(url: freshURL)
 			retryRequest.httpMethod = "GET"
+			retryRequest.httpShouldHandleCookies = false
 			retryRequest.timeoutInterval = 30
 
 			do {

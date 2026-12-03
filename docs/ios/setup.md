@@ -1,8 +1,8 @@
 # Wardrobe iOS: one-time setup (manual steps)
 
 Everything here is done once, by hand, by the account holder. CI does the
-rest: every push to `main` that touches `ios/` archives a signed build and
-uploads it to TestFlight, where it reaches your iPhone and iPad automatically.
+rest: once native distribution is enabled, an eligible push to protected
+`main` archives a signed build and uploads it to TestFlight automatically.
 
 Commands are for fish (your terminal). Do the sections in order; 1–4 can be
 done while the app is being built, 5 needs the homestacks PR merged.
@@ -11,10 +11,11 @@ done while the app is being built, 5 needs the homestacks PR merged.
 
 | Where | Name | Kind | Value |
 |-------|------|------|-------|
-| GitHub `gpdl49/wardrobe` → Settings → Secrets and variables → Actions → **Secrets** | `ASC_KEY_ID` | secret | App Store Connect API key ID (10 chars) |
+| GitHub `gpdl49/wardrobe` → Settings → Environments | `ios-testflight` | environment | Deployment allowed from the protected `main` branch |
+| Settings → Secrets and variables → Actions → **Repository secrets** | `ASC_KEY_ID` | secret | App Store Connect API key ID (10 chars) |
 | same | `ASC_ISSUER_ID` | secret | Issuer ID (UUID) |
 | same | `ASC_KEY_P8` | secret | Full text of `AuthKey_<KEYID>.p8`, including the `-----BEGIN PRIVATE KEY-----` lines |
-| same → **Variables** | `IOS_OIDC_CLIENT_ID` | variable | Client ID of the Zitadel app `wardrobe-ios` (not secret) |
+| Settings → Secrets and variables → Actions → **Variables** | `IOS_OIDC_CLIENT_ID` | variable | Client ID of the Zitadel app `wardrobe-ios` (not secret) |
 | Apple Developer | App ID `xyz.vidur.wardrobe` | identifier | Associated Domains capability on |
 | App Store Connect | App "Wardrobe" record | app | bundle `xyz.vidur.wardrobe` |
 | App Store Connect → TestFlight | Internal group `Owner` | group | you as tester, automatic distribution on |
@@ -66,13 +67,24 @@ universal links.)
 
 ## 4. Store the key in GitHub
 
+The signed reusable job uses the `ios-testflight` environment. Under
+**Deployment branches and tags**, select **Selected branches and tags** and
+allow the branch `main`. Confirm this policy before dispatching a signed
+run. The Wardrobe caller passes the repository Actions secrets by name.
+
+When setting up or rotating the key, update the repository secrets:
+
 ```fish
 cd ~/src/github.com/gpdl49/wardrobe
 gh secret set ASC_KEY_ID --body 'XXXXXXXXXX'
 gh secret set ASC_ISSUER_ID --body 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
 gh secret set ASC_KEY_P8 < ~/Downloads/AuthKey_XXXXXXXXXX.p8
 gh secret list
+gh api repos/gpdl49/wardrobe/environments/ios-testflight/deployment-branch-policies --jq '.branch_policies[] | [.type, .name] | @tsv'
 ```
+
+The checks above show secret names and the branch policy. A successful
+`verify-signed` run confirms that the key can sign and export the app.
 
 Then move the `.p8` into 1Password (as a document) and delete it from
 Downloads: `rm ~/Downloads/AuthKey_*.p8`.
@@ -81,8 +93,8 @@ Downloads: `rm ~/Downloads/AuthKey_*.p8`.
 
 The homestacks PR adds the native Zitadel app `wardrobe-ios` (Crossplane,
 `clusters/sinkhole/crossplane-system/zitadel-apps/51-oidc-wardrobe-ios.yaml`)
-and switches oauth2-proxy to accept its ID tokens. Once Flux has applied it
-(a few minutes after merge), read the generated client ID, either in the
+and configures JWT access tokens and Wardrobe roles for the native gateway.
+Once Flux has applied it, read the generated client ID, either in the
 Zitadel console (<https://z.vidur.xyz/ui/console> → Projects → homestacks →
 Applications → `wardrobe-ios` → Client ID) or:
 
@@ -113,18 +125,24 @@ CI fails fast with a clear message while this variable is missing.
 
 ## 7. First build
 
-After sections 3–5, either merge to `main` with changes under `ios/`, or run
-it by hand:
+Publish the gateway image, enable the native route in Homestacks, and verify
+`https://wardrobe-api.vidur.xyz/api/me` with a Wardrobe native session before
+enabling distribution. Verify signed export on `main` by dispatching with
+`-f mode=verify-signed`.
+
+When the native route is ready, set the repository Actions variable
+`WARDROBE_NATIVE_RELEASE_READY=true`. An eligible main push uploads
+automatically. To start an upload by hand:
 
 ```fish
 gh workflow run ios.yaml --ref main
 gh run watch
 ```
 
-The build number is the workflow run number; the version comes from
-`MARKETING_VERSION` in `ios/project.yml`. TestFlight notifies the devices
-when the build is ready; open TestFlight → Wardrobe → Install. Sign in with
-your Centerpoint account.
+The build number is the existing workflow run number, and the version comes
+from `MARKETING_VERSION` in `ios/project.yml`. Check the build's Apple
+processing status in App Store Connect after the upload completes. When the
+build is ready, open TestFlight → Wardrobe → Install and sign in again.
 
 ## Local builds on your own devices (optional)
 
@@ -143,10 +161,8 @@ connected devices. Enable Developer Mode on the device when iOS asks
 
 ## Costs and limits
 
-- GitHub-hosted macOS minutes count 10× against the private-repo allowance
-  (2,000 min/month on Free ⇒ about 200 macOS minutes, ~15–20 TestFlight
-  builds). The workflow only runs when `ios/` changes. If that becomes a
-  limit, register the MacBook as a self-hosted runner and change `runs-on`.
+- Wardrobe's public repository runs iOS checks and builds on GitHub-hosted
+  macOS runners using the shared hosted profile.
 - TestFlight builds expire after 90 days; any new build resets it.
 
 ## Rotating or revoking

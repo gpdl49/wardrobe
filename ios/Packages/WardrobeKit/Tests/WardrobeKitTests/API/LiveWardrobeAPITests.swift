@@ -1,4 +1,5 @@
 import Foundation
+import SharedOIDC
 import Testing
 @testable import WardrobeKit
 
@@ -96,6 +97,7 @@ final class MockTokenProvider: TokenProvider, @unchecked Sendable {
 	var refreshCallCount = 0
 	var rejectedTokens: [String] = []
 	var shouldFailRefresh = false
+	var refreshError: OIDCError?
 
 	init(token: String = "token-1", refreshResult: String = "token-2") {
 		self.token = token
@@ -109,6 +111,7 @@ final class MockTokenProvider: TokenProvider, @unchecked Sendable {
 	func refreshAfterRejection(of rejected: String) async throws -> String {
 		refreshCallCount += 1
 		rejectedTokens.append(rejected)
+		if let refreshError { throw refreshError }
 		if shouldFailRefresh {
 			throw APIError.signedOut
 		}
@@ -119,13 +122,18 @@ final class MockTokenProvider: TokenProvider, @unchecked Sendable {
 
 @Suite("LiveWardrobeAPI Tests", .serialized)
 struct LiveWardrobeAPITests {
-	let baseURL = URL(string: "https://wardrobe.vidur.xyz")!
+	let baseURL = URL(string: "https://wardrobe-api.vidur.xyz")!
+	let storageOrigin = URL(string: "https://s3.example.com")!
 	let now = Date(timeIntervalSince1970: 1_763_200_000)
 
 	func makeAPI(tokens: any TokenProvider) -> LiveWardrobeAPI {
 		let config = URLSessionConfiguration.ephemeral
 		config.protocolClasses = [MockURLProtocol.self]
-		return LiveWardrobeAPI(baseURL: baseURL, tokens: tokens, configuration: config)
+		return LiveWardrobeAPI(baseURL: baseURL, tokens: tokens, configuration: config, storageOrigin: storageOrigin)
+	}
+
+	func storageURL(_ path: String) -> URL {
+		URL(string: "\(storageOrigin.absoluteString)\(path)?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=\(String(repeating: "a", count: 64))")!
 	}
 
 	func jsonRaw(
@@ -306,7 +314,7 @@ struct LiveWardrobeAPITests {
 		}
 	}
 
-	@Test func photoURLRelativeLocationResolvesAgainstBaseURL() async throws {
+	@Test func photoURLRejectsRelativeLocation() async throws {
 		MockURLProtocol.reset()
 		let api = makeAPI(tokens: StaticTokenProvider())
 
@@ -320,8 +328,10 @@ struct LiveWardrobeAPITests {
 			return (resp, Data())
 		}
 
-		let url = try await api.photoURL(id: "p1", variant: .display)
-		#expect(url?.absoluteString == "https://wardrobe.vidur.xyz/local/photos/p1/display.jpg")
+		await #expect(throws: APIError.self) {
+			try await api.photoURL(id: "p1", variant: .display)
+		}
+		#expect(MockURLProtocol.recordedRequests.count == 1)
 	}
 
 	@Test func forbidden403WithJSONIsNotRetried() async throws {
@@ -344,64 +354,34 @@ struct LiveWardrobeAPITests {
 		}
 	}
 
-	@Test func forbidden403NonJSONIsRetriedAsAuthFailure() async throws {
+	@Test(arguments: [302, 403, 503])
+	func only401TriggersAuthRefresh(status: Int) async throws {
 		MockURLProtocol.reset()
-		let tokens = MockTokenProvider(token: "tok-old", refreshResult: "tok-new")
+		let tokens = MockTokenProvider()
 		let api = makeAPI(tokens: tokens)
-
-		let callCounter = Counter()
-		MockURLProtocol.handler = { req in
-			let count = callCounter.increment()
-			if count == 1 {
-				let resp = HTTPURLResponse(
-					url: self.baseURL,
-					statusCode: 403,
-					httpVersion: "HTTP/1.1",
-					headerFields: ["Content-Type": "text/html"]
-				)!
-				return (resp, Data("<html>Forbidden by oauth2-proxy</html>".utf8))
-			} else {
-				#expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok-new")
-				let me = MeDTO(
-					id: "u1", sub: "sub1", email: "u@example.com", username: "u",
-					groups: ["wardrobe"], isAdmin: false
-				)
-				return self.jsonDTO(me)
-			}
+		MockURLProtocol.handler = { _ in
+			self.jsonRaw("failure", status: status, headers: ["Location": "https://z.vidur.xyz/oauth/v2/authorize"])
 		}
-
-		let me = try await api.me()
-		#expect(me.id == "u1")
-		#expect(tokens.refreshCallCount == 1)
-		#expect(callCounter.value == 2)
+		do {
+			_ = try await api.me()
+			Issue.record("Expected request to fail")
+		} catch let error as APIError {
+			#expect(error.status == status)
+			#expect(tokens.refreshCallCount == 0)
+			#expect(MockURLProtocol.recordedRequests.count == 1)
+		}
 	}
 
-	@Test func redirect302OnJSONEndpointIsRetriedAsAuthFailure() async throws {
+	@Test func issuerOutageDuring401RefreshDoesNotEndSession() async throws {
 		MockURLProtocol.reset()
-		let tokens = MockTokenProvider(token: "tok-old", refreshResult: "tok-new")
+		let tokens = MockTokenProvider()
+		tokens.refreshError = .providerUnavailable
 		let api = makeAPI(tokens: tokens)
+		MockURLProtocol.handler = { _ in self.jsonRaw(#"{"error":"unauthorized","message":"expired"}"#, status: 401) }
 
-		let callCounter = Counter()
-		MockURLProtocol.handler = { req in
-			let count = callCounter.increment()
-			if count == 1 {
-				let resp = HTTPURLResponse(
-					url: self.baseURL,
-					statusCode: 302,
-					httpVersion: "HTTP/1.1",
-					headerFields: ["Location": "https://z.vidur.xyz/oauth/v2/authorize"]
-				)!
-				return (resp, Data())
-			} else {
-				#expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok-new")
-				return self.jsonDTO(ItemListDTO(items: [], nextCursor: nil))
-			}
-		}
-
-		let list = try await api.items(ItemQuery())
-		#expect(list.items.isEmpty)
+		await #expect(throws: OIDCError.providerUnavailable) { try await api.me() }
 		#expect(tokens.refreshCallCount == 1)
-		#expect(callCounter.value == 2)
+		#expect(MockURLProtocol.recordedRequests.count == 1)
 	}
 
 	// MARK: - Photos & S3
@@ -418,13 +398,13 @@ struct LiveWardrobeAPITests {
 				url: self.baseURL,
 				statusCode: 302,
 				httpVersion: "HTTP/1.1",
-				headerFields: ["Location": "https://s3.example.com/photos/photo-1-thumb.jpg"]
+				headerFields: ["Location": self.storageURL("/photos/photo-1-thumb.jpg").absoluteString]
 			)!
 			return (resp, Data())
 		}
 
 		let url = try await api.photoURL(id: "photo-1", variant: .thumb)
-		#expect(url?.absoluteString == "https://s3.example.com/photos/photo-1-thumb.jpg")
+		#expect(url?.absoluteString == self.storageURL("/photos/photo-1-thumb.jpg").absoluteString)
 		#expect(tokens.refreshCallCount == 0) // 302 on photo variant is NOT treated as auth failure!
 	}
 
@@ -447,6 +427,8 @@ struct LiveWardrobeAPITests {
 		MockURLProtocol.handler = { req in
 			#expect(req.httpMethod == "PUT")
 			#expect(req.value(forHTTPHeaderField: "Authorization") == nil)
+			#expect(req.value(forHTTPHeaderField: "Cookie") == nil)
+			#expect(!req.httpShouldHandleCookies)
 			#expect(req.value(forHTTPHeaderField: "Content-Type") == "image/jpeg")
 			#expect(req.value(forHTTPHeaderField: "x-amz-meta-custom") == "value")
 			#expect(req.timeoutInterval == 120)
@@ -454,7 +436,7 @@ struct LiveWardrobeAPITests {
 			return (resp, Data())
 		}
 
-		let s3URL = URL(string: "https://s3.example.com/upload/photo.jpg?signed=1")!
+		let s3URL = storageURL("/upload/photo.jpg")
 		let bytes = Data([0xDE, 0xAD, 0xBE, 0xEF])
 		try await api.uploadPhoto(bytes, to: s3URL, headers: [
 			"Content-Type": "image/jpeg",
@@ -475,7 +457,7 @@ struct LiveWardrobeAPITests {
 		}
 
 		do {
-			try await api.uploadPhoto(Data([1, 2]), to: URL(string: "https://s3.example.com/p.jpg")!, headers: [:])
+			try await api.uploadPhoto(Data([1, 2]), to: storageURL("/p.jpg"), headers: [:])
 			Issue.record("Expected uploadPhoto to throw")
 		} catch let error as APIError {
 			#expect(error.status == 403)
@@ -493,7 +475,7 @@ struct LiveWardrobeAPITests {
 		}
 
 		do {
-			try await api.uploadPhoto(Data([1, 2]), to: URL(string: "https://s3.example.com/p.jpg")!, headers: [:])
+			try await api.uploadPhoto(Data([1, 2]), to: storageURL("/p.jpg"), headers: [:])
 			Issue.record("Expected uploadPhoto to throw")
 		} catch let error as APIError {
 			#expect(error.status == 500)
@@ -502,17 +484,28 @@ struct LiveWardrobeAPITests {
 		}
 	}
 
+	@Test func uploadRejectsForeignOriginAndCredentialHeaders() async throws {
+		MockURLProtocol.reset()
+		let api = makeAPI(tokens: StaticTokenProvider())
+		let foreignURL = URL(string: storageURL("/p.jpg").absoluteString.replacingOccurrences(of: "s3.example.com", with: "s3.example.com.evil.test"))!
+		await #expect(throws: APIError.self) { try await api.uploadPhoto(Data(), to: foreignURL, headers: [:]) }
+		await #expect(throws: APIError.self) {
+			try await api.uploadPhoto(Data(), to: storageURL("/p.jpg"), headers: ["Cookie": "session=secret"])
+		}
+		#expect(MockURLProtocol.recordedRequests.isEmpty)
+	}
+
 	// MARK: - Health
 
-	@Test func healthSendsNoAuthAndReturnsTrueOn200() async throws {
+	@Test func healthSendsNoAuthAndReturnsTrueOn204() async throws {
 		MockURLProtocol.reset()
 		let api = makeAPI(tokens: StaticTokenProvider(token: "should-not-send"))
 
 		MockURLProtocol.handler = { req in
 			#expect(req.url?.path == "/api/healthz")
 			#expect(req.value(forHTTPHeaderField: "Authorization") == nil)
-			let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
-			return (resp, Data("ok".utf8))
+			let resp = HTTPURLResponse(url: req.url!, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: [:])!
+			return (resp, Data())
 		}
 
 		let ok = try await api.health()
@@ -575,7 +568,7 @@ struct LiveWardrobeAPITests {
 		MockURLProtocol.handler = { req in
 			let full = req.url?.absoluteString ?? ""
 			if full.contains("/by-code/") {
-				#expect(full == "https://wardrobe.vidur.xyz/api/locations/by-code/B%2007%2Fx?owner=u-anna")
+				#expect(full == "https://wardrobe-api.vidur.xyz/api/locations/by-code/B%2007%2Fx?owner=u-anna")
 				let loc = LocationDTO(
 					id: "l1", ownerId: "u-anna", access: .view, kind: .bag,
 					code: "B 07/x", name: "Box", createdAt: self.now,
@@ -584,11 +577,11 @@ struct LiveWardrobeAPITests {
 				return self.jsonDTO(loc)
 			}
 			if full.contains("/api/tags") {
-				#expect(full == "https://wardrobe.vidur.xyz/api/tags?owner=u-anna")
+				#expect(full == "https://wardrobe-api.vidur.xyz/api/tags?owner=u-anna")
 				return self.jsonDTO([TagCountDTO(name: "wool", count: 3)])
 			}
 			if full.contains("/api/items?") {
-				#expect(full == "https://wardrobe.vidur.xyz/api/items?location=loc-1&season=winter&q=red%20coat&limit=48")
+				#expect(full == "https://wardrobe-api.vidur.xyz/api/items?location=loc-1&season=winter&q=red%20coat&limit=48")
 				return self.jsonDTO(ItemListDTO(items: [], nextCursor: nil))
 			}
 			return self.jsonDTO([String]())

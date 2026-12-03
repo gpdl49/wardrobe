@@ -17,6 +17,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     # Overridden by CI (docs/ios/api-contract.md "Names").
     WARDROBE_BASE_URL: https://wardrobe.vidur.xyz
+    WARDROBE_API_BASE_URL: https://wardrobe-api.vidur.xyz
     WARDROBE_OIDC_ISSUER: https://z.vidur.xyz
     WARDROBE_OIDC_CLIENT_ID: ""
 packages:
@@ -73,6 +74,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         WardrobeBaseURL: $(WARDROBE_BASE_URL)
+        WardrobeAPIBaseURL: $(WARDROBE_API_BASE_URL)
         WardrobeOIDCIssuer: $(WARDROBE_OIDC_ISSUER)
         WardrobeOIDCClientID: $(WARDROBE_OIDC_CLIENT_ID)
     settings:

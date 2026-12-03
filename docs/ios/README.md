@@ -1,9 +1,8 @@
 # Wardrobe for iPhone and iPad
 
-A native SwiftUI client for the same server the web app uses. Nothing about
-the data, the rules or the HTTP API changes; the app signs in with Zitadel
-itself and talks to `https://wardrobe.vidur.xyz/api` through oauth2-proxy
-with a bearer token.
+The native SwiftUI app signs in with Zitadel and calls
+`https://wardrobe-api.vidur.xyz/api/` with an access token. Browser and QR
+links use `https://wardrobe.vidur.xyz`.
 
 | Doc | What |
 |-----|------|
@@ -16,23 +15,21 @@ with a bearer token.
 ```
 iPhone / iPad                         Centerpoint (wardrobe-system pod)
 ┌──────────────────────────┐          ┌───────────────────────────────────┐
-│ SwiftUI app              │  HTTPS   │ oauth2-proxy :4180                │
-│  ├ AuthSession (OIDC)────┼─────────►│  cookie (web) or Bearer ID token  │
-│  ├ LiveWardrobeAPI ──────┼─────────►│  (native: SKIP_JWT_BEARER_TOKENS) │
-│  ├ UploadQueue ──┐       │          │        │ X-Forwarded-User/Groups  │
-│  └ ImagePipeline │       │          │        ▼                          │
+│ SwiftUI app              │  HTTPS   │ native gateway :4181              │
+│  ├ AuthSession (OIDC)    │          │  verifies Zitadel access token    │
+│  ├ LiveWardrobeAPI ──────┼─────────►│        │ X-Forwarded-User/Groups  │
+│  ├ UploadQueue ──┐       │          │        ▼                          │
+│  └ ImagePipeline │       │          │ Next.js app 127.0.0.1:3000        │
 └──────────────────┼───────┘          │ Next.js app 127.0.0.1:3000        │
                    │ presigned PUT/GET└───────────────────────────────────┘
                    ▼
              S3 centerpoint-wardrobe-photos
 ```
 
-- **Sign-in**: authorization code + PKCE against Zitadel's native app
-  `wardrobe-ios` in `ASWebAuthenticationSession`. Tokens in the Keychain;
-  the ID token (it carries `email`, `preferred_username`, `groups`) is the
-  bearer token, refreshed with the refresh token. oauth2-proxy verifies it and
-  sets the same headers as for a browser session, so the server sees the
-  same user either way.
+- **Sign-in** uses SharedOIDC with the native `wardrobe-ios` Zitadel client and
+  `ASWebAuthenticationSession`. The app uses the Keychain for its credentials.
+  The gateway checks the signed project roles and binds UserInfo to the token
+  subject, so the app server receives the same user identity as the browser.
 - **Photos**: captured with the camera (or picked from the library),
   converted to JPEG on the device, queued on disk and uploaded with presigned
   PUTs that survive app restarts and dead zones in the loft. Display images
@@ -48,9 +45,9 @@ iPhone / iPad                         Centerpoint (wardrobe-system pod)
   `.sidebarAdaptable` is a tab bar on iPhone and a sidebar on iPad; screens
   use size classes for multi-column grids and side-by-side detail layouts on
   iPad (all orientations, Split View and Stage Manager).
-- **Releases**: GitHub Actions on a macOS runner archives with cloud signing
-  (App Store Connect API key) and uploads to TestFlight on every `main` push
-  that touches `ios/`; internal testing distributes it to your devices.
+- **Releases** use shared GitHub-hosted workflows. Pull requests verify an
+  unsigned archive. Protected `main` uses the `ios-testflight` environment for
+  signed verification and can upload once native distribution is enabled.
 
 ## Code layout
 
