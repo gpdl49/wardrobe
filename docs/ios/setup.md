@@ -11,7 +11,8 @@ done while the app is being built, 5 needs the homestacks PR merged.
 
 | Where | Name | Kind | Value |
 |-------|------|------|-------|
-| GitHub `gpdl49/wardrobe` → Settings → Environments → **ios-testflight** | `ASC_KEY_ID` | secret | App Store Connect API key ID (10 chars) |
+| GitHub `gpdl49/wardrobe` → Settings → Environments | `ios-testflight` | environment | Deployment allowed from the protected `main` branch |
+| Settings → Secrets and variables → Actions → **Repository secrets** | `ASC_KEY_ID` | secret | App Store Connect API key ID (10 chars) |
 | same | `ASC_ISSUER_ID` | secret | Issuer ID (UUID) |
 | same | `ASC_KEY_P8` | secret | Full text of `AuthKey_<KEYID>.p8`, including the `-----BEGIN PRIVATE KEY-----` lines |
 | Settings → Secrets and variables → Actions → **Variables** | `IOS_OIDC_CLIENT_ID` | variable | Client ID of the Zitadel app `wardrobe-ios` (not secret) |
@@ -66,16 +67,24 @@ universal links.)
 
 ## 4. Store the key in GitHub
 
-Create the `ios-testflight` environment and restrict deployment to the
-protected `main` branch. The signed reusable job uses this environment.
+The signed reusable job uses the `ios-testflight` environment. Under
+**Deployment branches and tags**, select **Selected branches and tags** and
+allow the branch `main`. Confirm this policy before dispatching a signed
+run. The Wardrobe caller passes the repository Actions secrets by name.
+
+When setting up or rotating the key, update the repository secrets:
 
 ```fish
 cd ~/src/github.com/gpdl49/wardrobe
-gh secret set --env ios-testflight ASC_KEY_ID --body 'XXXXXXXXXX'
-gh secret set --env ios-testflight ASC_ISSUER_ID --body 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
-gh secret set --env ios-testflight ASC_KEY_P8 < ~/Downloads/AuthKey_XXXXXXXXXX.p8
-gh secret list --env ios-testflight
+gh secret set ASC_KEY_ID --body 'XXXXXXXXXX'
+gh secret set ASC_ISSUER_ID --body 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
+gh secret set ASC_KEY_P8 < ~/Downloads/AuthKey_XXXXXXXXXX.p8
+gh secret list
+gh api repos/gpdl49/wardrobe/environments/ios-testflight/deployment-branch-policies --jq '.branch_policies[] | [.type, .name] | @tsv'
 ```
+
+The checks above show secret names and the branch policy. A successful
+`verify-signed` run confirms that the key can sign and export the app.
 
 Then move the `.p8` into 1Password (as a document) and delete it from
 Downloads: `rm ~/Downloads/AuthKey_*.p8`.
