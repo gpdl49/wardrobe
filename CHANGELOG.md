@@ -6,6 +6,14 @@ version, following [Semantic Versioning](https://semver.org/). After 1.0.0,
 [Conventional Commit](https://www.conventionalcommits.org/) titles of merged PRs; see
 [docs/releasing.md](docs/releasing.md#releases-maintainers).
 
+## [1.5.0](https://github.com/gpdl49/wardrobe/compare/v1.4.0...v1.5.0) (2026-12-03)
+
+
+### Added
+
+* **api:** add Wardrobe native access-token gateway ([#47](https://github.com/gpdl49/wardrobe/issues/47)) ([22a3906](https://github.com/gpdl49/wardrobe/commit/22a3906f3bc647ff4f1227721b9ecb60df15c597))
+* **ios:** use the native Wardrobe API and shared sign-in ([#48](https://github.com/gpdl49/wardrobe/issues/48)) ([4e666fd](https://github.com/gpdl49/wardrobe/commit/4e666fdf9f95353ff8cf458acfe8a3270153c205))
+
 ## [1.4.0](https://github.com/gpdl49/wardrobe/compare/v1.3.0...v1.4.0) (2026-11-25)
 
 
