@@ -1,4 +1,6 @@
 import Foundation
+import SharedOIDC
+import WardrobeKit
 #if canImport(AuthenticationServices)
 import AuthenticationServices
 #endif
@@ -9,9 +11,9 @@ import UIKit
 import AppKit
 #endif
 
-/// `AuthPresenter` backed by `ASWebAuthenticationSession` (shares the Safari
+/// `OIDCBrowser` backed by `ASWebAuthenticationSession` (shares the Safari
 /// cookie jar so an existing Zitadel session is reused).
-public struct WebAuthenticationPresenter: AuthPresenter, Sendable {
+public struct WebAuthenticationPresenter: OIDCBrowser, Sendable {
 	public init() {}
 
 	@MainActor
@@ -50,14 +52,14 @@ private final class SessionRunner: NSObject, ASWebAuthenticationPresentationCont
 				if let error {
 					if let authError = error as? ASWebAuthenticationSessionError,
 					   authError.code == .canceledLogin {
-						continuation.resume(throwing: CancellationError())
+						continuation.resume(throwing: OIDCError.cancelled)
 					} else {
 						continuation.resume(throwing: error)
 					}
 				} else if let callbackURL {
 					continuation.resume(returning: callbackURL)
 				} else {
-					continuation.resume(throwing: CancellationError())
+					continuation.resume(throwing: OIDCError.cancelled)
 				}
 			}
 			authSession.presentationContextProvider = self

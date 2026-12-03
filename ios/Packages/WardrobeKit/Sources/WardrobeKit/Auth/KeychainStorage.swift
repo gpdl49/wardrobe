@@ -1,20 +1,9 @@
 import Foundation
 import Security
 
-// MARK: - StoredAuthTokens
+import SharedOIDC
 
-/// The tokens persisted in the Keychain.
-public struct StoredAuthTokens: Codable, Hashable, Sendable {
-	public var idToken: String
-	public var refreshToken: String?
-	public var expiresAt: Date
-
-	public init(idToken: String, refreshToken: String?, expiresAt: Date) {
-		self.idToken = idToken
-		self.refreshToken = refreshToken
-		self.expiresAt = expiresAt
-	}
-}
+public typealias StoredAuthTokens = OIDCCredentials
 
 // MARK: - KeychainStorage Protocol
 
@@ -29,13 +18,13 @@ public protocol KeychainStorage: Sendable {
 
 /// Production Keychain storage conforming to docs/ios/api-contract.md "Authentication":
 /// - `kSecClassGenericPassword`
-/// - Service `xyz.vidur.wardrobe.auth`
+/// - Service `xyz.vidur.wardrobe.auth.native-api`
 /// - `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
 public final class LiveKeychainStorage: KeychainStorage, Sendable {
 	public let service: String
 	public let account: String
 
-	public init(service: String = "xyz.vidur.wardrobe.auth", account: String = "session") {
+	public init(service: String = "xyz.vidur.wardrobe.auth.native-api", account: String = "session") {
 		self.service = service
 		self.account = account
 	}

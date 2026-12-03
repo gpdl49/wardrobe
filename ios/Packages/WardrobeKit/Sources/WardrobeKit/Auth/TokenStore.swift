@@ -1,164 +1,92 @@
 import Foundation
+import SharedOIDC
 
-// MARK: - TokenStore Actor
-
-/// Actor managing token persistence, proactive refresh, single-flight refresh,
-/// and refresh token rotation per docs/ios/api-contract.md "Authentication".
-public actor TokenStore: TokenProvider {
-	private let config: AppConfig
-	private let discovery: OIDCDiscovery
-	private let client: OIDCClient
+/// Keeps rotation and Keychain persistence at the app boundary.
+actor TokenStore: TokenProvider {
+	private let client: any WardrobeOIDC
 	private let keychain: any KeychainStorage
-	private let onSessionEnded: (@Sendable @MainActor () -> Void)?
+	private var tokens: OIDCCredentials?
+	private var generation = 0
+	private var refreshTask: Task<OIDCCredentials, any Error>?
 
-	private var tokens: StoredAuthTokens?
-	private var refreshTask: Task<String, any Error>?
-
-	public init(
-		config: AppConfig,
-		discovery: OIDCDiscovery,
-		client: OIDCClient,
-		keychain: any KeychainStorage,
-		onSessionEnded: (@Sendable @MainActor () -> Void)? = nil
-	) {
-		self.config = config
-		self.discovery = discovery
+	init(client: any WardrobeOIDC, keychain: any KeychainStorage) {
 		self.client = client
 		self.keychain = keychain
-		self.onSessionEnded = onSessionEnded
 	}
 
-	// MARK: - TokenProvider
+	func validToken() async throws -> String {
+		guard let current = tokens else { throw APIError.signedOut }
+		if current.expiresAt.timeIntervalSinceNow < 300,
+		   current.refreshToken != nil || current.expiresAt <= .now {
+			return try await refresh().accessToken
+		}
+		return current.accessToken
+	}
 
-	/// Returns a currently valid ID token, proactively refreshing when expiring in under 5 minutes.
-	/// Throws `APIError.signedOut` when there is no session.
-	public func validToken() async throws -> String {
-		guard let current = tokens else {
+	func refreshAfterRejection(of rejected: String) async throws -> String {
+		guard let current = tokens else { throw APIError.signedOut }
+		if current.accessToken != rejected { return current.accessToken }
+		return try await refresh().accessToken
+	}
+
+	func refresh() async throws -> OIDCCredentials {
+		if let refreshTask { return try await refreshTask.value }
+		guard let current = tokens, current.refreshToken != nil else {
+			try? clear()
 			throw APIError.signedOut
 		}
 
-		// Proactive refresh (<5 minutes before expiration)
-		if current.expiresAt.timeIntervalSinceNow < 300 {
-			return try await refreshTokens(rejectionOf: nil)
+		let startedAt = generation
+		let task = Task { try await executeRefresh(current, generation: startedAt) }
+		refreshTask = task
+		defer {
+			if generation == startedAt { refreshTask = nil }
 		}
-
-		return current.idToken
+		return try await task.value
 	}
 
-	/// Called once when the server refused `rejected`. Refreshes and returns a new token,
-	/// unless another concurrent refresh has already produced a newer token.
-	public func refreshAfterRejection(of rejected: String) async throws -> String {
-		if let current = tokens, current.idToken != rejected {
-			return current.idToken
-		}
-		return try await refreshTokens(rejectionOf: rejected)
-	}
-
-	// MARK: - Refresh Logic
-
-	/// Refreshes tokens with single-flight semantics.
-	public func refreshTokens(rejectionOf rejected: String? = nil) async throws -> String {
-		// If another caller already refreshed the token after the rejected one was issued, reuse it.
-		if let rejected, let current = tokens, current.idToken != rejected {
-			return current.idToken
-		}
-
-		if let ongoing = refreshTask {
-			return try await ongoing.value
-		}
-
-		let task = Task { [weak self] () -> String in
-			guard let self else { throw APIError.signedOut }
-			return try await self.executeRefresh()
-		}
-		self.refreshTask = task
-
+	private func executeRefresh(_ current: OIDCCredentials, generation startedAt: Int) async throws -> OIDCCredentials {
 		do {
-			let token = try await task.value
-			self.refreshTask = nil
-			return token
-		} catch {
-			self.refreshTask = nil
-			throw error
+			let refreshed = try await client.refresh(current)
+			guard generation == startedAt else { throw CancellationError() }
+			// Keep the rotated refresh token in memory even if persistence fails.
+			tokens = refreshed
+			try keychain.saveTokens(refreshed)
+			return refreshed
+		} catch OIDCError.invalidGrant {
+			guard generation == startedAt else { throw CancellationError() }
+			try? clear()
+			throw APIError.signedOut
 		}
 	}
 
-	private func executeRefresh() async throws -> String {
-		guard let currentRefreshToken = tokens?.refreshToken else {
-			try? keychain.clearTokens()
-			self.tokens = nil
-			if let onSessionEnded {
-				await onSessionEnded()
-			}
-			throw APIError.signedOut
-		}
-
-		let doc = try await discovery.document()
-		do {
-			let response = try await client.refreshToken(
-				tokenEndpoint: doc.tokenEndpoint,
-				refreshToken: currentRefreshToken,
-				clientID: config.clientID
-			)
-
-			let newClaims = try IDToken.decodeAndValidate(
-				idToken: response.idToken,
-				expectedIssuer: doc.issuer,
-				expectedClientID: config.clientID
-			)
-
-			// Refresh token rotation: Zitadel rotates refresh tokens, so always store the new one.
-			let rotatedRefreshToken = response.refreshToken ?? currentRefreshToken
-			let updated = StoredAuthTokens(
-				idToken: response.idToken,
-				refreshToken: rotatedRefreshToken,
-				expiresAt: newClaims.expiresAt
-			)
-			self.tokens = updated
-			try keychain.saveTokens(updated)
-			return response.idToken
-		} catch let error as AuthError where error.isInvalidGrant {
-			try? keychain.clearTokens()
-			self.tokens = nil
-			if let onSessionEnded {
-				await onSessionEnded()
-			}
-			throw APIError.signedOut
-		} catch {
-			throw error
-		}
-	}
-
-	// MARK: - Storage Management
-
-	/// Restores tokens from Keychain storage.
-	public func restoreFromKeychain() throws -> StoredAuthTokens? {
+	func restoreFromKeychain() throws -> OIDCCredentials? {
 		let stored = try keychain.readTokens()
-		self.tokens = stored
+		tokens = stored
 		return stored
 	}
 
-	/// Saves newly obtained tokens in memory and in the Keychain.
-	public func setTokens(idToken: String, refreshToken: String?, expiresAt: Date) throws {
-		let stored = StoredAuthTokens(idToken: idToken, refreshToken: refreshToken, expiresAt: expiresAt)
-		self.tokens = stored
-		try keychain.saveTokens(stored)
+	func setTokens(_ credentials: OIDCCredentials) throws {
+		try keychain.saveTokens(credentials)
+		invalidateRefresh()
+		tokens = credentials
 	}
 
-	/// Clears tokens from memory and the Keychain.
-	public func clear() throws {
-		self.tokens = nil
-		self.refreshTask = nil
+	func clear() throws {
+		invalidateRefresh()
+		tokens = nil
 		try keychain.clearTokens()
 	}
 
-	/// Current ID token in memory, if any.
-	public func currentIdToken() -> String? {
-		tokens?.idToken
+	func takeForSignOut() -> OIDCCredentials? {
+		let current = tokens
+		try? clear()
+		return current
 	}
 
-	/// Current stored tokens in memory, if any.
-	public func currentTokens() -> StoredAuthTokens? {
-		tokens
+	private func invalidateRefresh() {
+		generation += 1
+		refreshTask?.cancel()
+		refreshTask = nil
 	}
 }

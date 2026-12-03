@@ -25,65 +25,47 @@ rules and error codes the web client uses. Sources of truth, in order:
 | App ID (team + bundle) | `2J2LYH5QBS.xyz.vidur.wardrobe` |
 | Devices | iPhone and iPad (`TARGETED_DEVICE_FAMILY = 1,2`), all orientations on iPad, portrait on iPhone |
 | Minimum iOS | 26.0 |
-| Toolchain | Xcode 27, Swift 6 language mode, strict concurrency; no third-party Swift packages |
-| API base URL | `https://wardrobe.vidur.xyz` (build setting `WARDROBE_BASE_URL`, Info.plist key `WardrobeBaseURL`) |
+| Toolchain | Xcode 27.2, Swift 6 language mode, strict concurrency |
+| API base URL | `https://wardrobe-api.vidur.xyz/api/` (origin from build setting `WARDROBE_API_BASE_URL`, Info.plist key `WardrobeAPIBaseURL`) |
+| Browser and QR origin | `https://wardrobe.vidur.xyz` (build setting `WARDROBE_BASE_URL`, Info.plist key `WardrobeBaseURL`) |
 | OIDC issuer | `https://z.vidur.xyz` (build setting `WARDROBE_OIDC_ISSUER`, Info.plist `WardrobeOIDCIssuer`) |
 | OIDC client | Zitadel app `wardrobe-ios`, native, PKCE, no secret. Its client ID is the build setting `WARDROBE_OIDC_CLIENT_ID` (Info.plist `WardrobeOIDCClientID`), supplied in CI by the GitHub Actions variable `IOS_OIDC_CLIENT_ID` |
 | Redirect URI | `xyz.vidur.wardrobe://oauth/callback` |
 | Post-logout redirect | `xyz.vidur.wardrobe://oauth/logout` |
-| Scopes | `openid email profile offline_access` |
+| Scopes | `openid email profile offline_access urn:zitadel:iam:org:project:id:382791829931688161:aud` |
 | Universal links | `applinks:wardrobe.vidur.xyz`, paths `/l/*` |
 | URL scheme (deep links) | `xyz.vidur.wardrobe` (also the OAuth callback scheme) |
 
 ## Authentication
 
-The app signs in with Zitadel directly (authorization code + PKCE S256,
-`ASWebAuthenticationSession`, `prefersEphemeralWebBrowserSession = false` so
-an existing Zitadel browser session is reused) and calls the API with
-`Authorization: Bearer <id_token>`.
+The app uses SharedOIDC for authorization code with PKCE and signed ID-token
+validation. The system sign-in sheet can reuse the existing Zitadel browser
+session. Wardrobe sends the Zitadel access token as a Bearer credential to the
+native API origin. The gateway verifies the token, checks the Wardrobe native
+client ID and Homestacks project audience, binds UserInfo to the verified
+subject, and passes the signed Wardrobe roles to the app server. The browser
+and QR links use the browser origin.
 
-Why the ID token: oauth2-proxy in front of the app verifies a bearer JWT with
-its OIDC provider (`OAUTH2_PROXY_SKIP_JWT_BEARER_TOKENS=true`), accepting the
-`wardrobe-ios` client ID as an extra audience
-(`OAUTH2_PROXY_OIDC_EXTRA_AUDIENCES`). It builds the session from the token's
-claims (`sub`, `email`, `preferred_username`, `groups`), checks
-`ALLOWED_GROUPS`, and passes the same `X-Forwarded-*` headers the app already
-trusts. Zitadel puts the userinfo claims and the `groups` claim in the ID
-token (`idTokenUserinfoAssertion`, groups-claim action). So the app server
-needs no auth change, and the web and native clients produce identical users.
-
-Client rules:
-
-- **Discovery**: `GET {issuer}/.well-known/openid-configuration` for
-  `authorization_endpoint`, `token_endpoint`, `end_session_endpoint`; cache it
-  for the process lifetime.
-- **Tokens** (`id_token`, `refresh_token`, `expires_at` from the ID token's
-  `exp`) live in the Keychain (`kSecClassGenericPassword`, service
-  `xyz.vidur.wardrobe.auth`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
-  The access token is not used and not stored.
-- **Refresh**: before a request, if the ID token expires in under 5 minutes,
-  refresh with `grant_type=refresh_token`. Refreshes are single-flight (one in
-  progress at a time; concurrent requests await it). Zitadel rotates refresh
-  tokens: always store the new one.
-- **Auth failures**: a 401, a 403 whose body is not the API's JSON error
-  shape (oauth2-proxy rejecting the JWT or the groups), or any 3xx on a
-  request other than `GET /api/photos/{id}/{variant}` (oauth2-proxy sends an
-  unauthenticated request to its sign-in flow, which, with
-  `SKIP_PROVIDER_BUTTON`, is a 302 straight to Zitadel's authorize endpoint)
-  means the token was refused. Refresh once and retry the
-  request once; if it fails again, or the refresh fails with
-  `invalid_grant`, the session is over: clear the Keychain and show sign-in.
-  A 403 with a JSON `{error, message}` body is the API's own "forbidden"
-  (view access on a write) and is never retried.
-- **Group check**: after sign-in the app calls `GET /api/me`. A 403 there
-  (JSON `forbidden`) means the user lacks the `wardrobe` role: show "Your
-  Centerpoint account doesn't have access to Wardrobe" and a sign-out button.
-- **Sign-out**: open `end_session_endpoint?id_token_hint=…&client_id=…&post_logout_redirect_uri=xyz.vidur.wardrobe://oauth/logout`
-  in an `ASWebAuthenticationSession`, then clear the Keychain and local
-  caches (image cache, upload queue of that user is kept but paused, see
-  Uploads).
-- `GET /api/healthz` is the only unauthenticated call (used for a
-  connectivity check).
+- The new Keychain service is `xyz.vidur.wardrobe.auth.native-api`
+  (`kSecClassGenericPassword`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
+  It holds SharedOIDC credentials. Sign in again after upgrading.
+- The token store refreshes on access-token expiry or within five minutes
+  when a refresh token is available. Concurrent requests share a refresh.
+  The app persists the rotated token and keeps any previous refresh token that
+  SharedOIDC carries forward when Zitadel omits a replacement.
+- A 401 triggers one refresh and one retry. A second 401 or an invalid
+  refresh grant ends the session. Provider outages preserve credentials.
+  The gateway reports issuer failures as JSON 503.
+- `GET /api/me` supplies the member's profile and roles. A 403 there means
+  the account lacks the `wardrobe` role, and the app shows the access screen.
+- Sign-out clears local credentials, attempts refresh-token revocation, and
+  opens the issuer's end-session page. The upload queue pauses and keeps that
+  user's work.
+- `GET /api/healthz` is unauthenticated. The native gateway returns 204.
+- The app checks photo download and upload URLs against the configured
+  storage origin and SigV4 query parameters. It makes the storage request in
+  a separate session with cookies and credential storage disabled and
+  redirects blocked. The debug local-server option uses MinIO on port 9000.
 
 ## Requests
 

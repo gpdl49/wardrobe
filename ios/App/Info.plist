@@ -64,6 +64,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>WardrobeAPIBaseURL</key>
+	<string>$(WARDROBE_API_BASE_URL)</string>
 	<key>WardrobeBaseURL</key>
 	<string>$(WARDROBE_BASE_URL)</string>
 	<key>WardrobeOIDCClientID</key>

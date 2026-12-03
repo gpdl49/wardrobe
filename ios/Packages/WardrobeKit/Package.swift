@@ -11,12 +11,18 @@ let package = Package(
 		.library(name: "WardrobeKit", targets: ["WardrobeKit"]),
 		.library(name: "WardrobeKitTesting", targets: ["WardrobeKitTesting"]),
 	],
+	dependencies: [
+		.package(
+			url: "https://github.com/gpdl49/ios-shared.git",
+			revision: "227b7946a2d176425eb919fc32f4e697e0208d80"
+		),
+	],
 	targets: [
-		.target(name: "WardrobeKit"),
+		.target(name: "WardrobeKit", dependencies: [.product(name: "SharedOIDC", package: "ios-shared")]),
 		.target(name: "WardrobeKitTesting", dependencies: ["WardrobeKit"]),
 		.testTarget(
 			name: "WardrobeKitTests",
-			dependencies: ["WardrobeKit", "WardrobeKitTesting"]
+			dependencies: ["WardrobeKit", "WardrobeKitTesting", .product(name: "SharedOIDC", package: "ios-shared")]
 		),
 	],
 	swiftLanguageModes: [.v6]
