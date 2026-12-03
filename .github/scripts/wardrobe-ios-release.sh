@@ -33,7 +33,7 @@ case "${1:-}" in
     [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || fail "Wardrobe requires a positive build number"
     case "$mode" in
       verify-unsigned)
-        client_id="${IOS_OIDC_CLIENT_ID:-wardrobe-unsigned-fixture}"
+        client_id=wardrobe-unsigned-fixture
         signing=(CODE_SIGNING_ALLOWED=NO)
         ;;
       verify-signed|upload)
