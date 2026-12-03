@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/aube-action@c0d7e61d732be4362538a371e6d9a910d2cb5be8 # v1.1.2
+      - uses: jdx/aube-action@dc2208a0b2c8a37265e5004af93c283dd7f8b6ba # v1.1.3
         with:
           version: "2.9.0"
           node-version: auto
