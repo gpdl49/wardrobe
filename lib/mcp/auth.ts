@@ -26,6 +26,8 @@ export type VerifiedToken = {
 	clientId: string | null;
 	email?: string | null;
 	username?: string | null;
+	/** Current roles, when the verifier reports them (lib/mcp/zitadel). */
+	roles?: readonly string[];
 };
 
 /** Throw this from a verifier for a missing, malformed or expired token. */
@@ -46,8 +48,11 @@ export type RoleLookup = (token: VerifiedToken) => Promise<readonly string[]>;
 
 export type McpAuthPolicy = {
 	issuer: string;
-	/** The app-specific audience the token must carry. */
-	audience: string;
+	/**
+	 * Audiences the token must ALL carry: the dedicated MCP project and the
+	 * introspecting API app's client id.
+	 */
+	audiences: readonly string[];
 	/** Pre-registered public clients allowed to call the MCP endpoint. */
 	allowedClientIds: readonly string[];
 	/** Role needed for any call (the web app's REQUIRED_GROUP). */
@@ -71,10 +76,10 @@ export type PolicyDenial = {
 };
 
 /**
- * Pure: whether a verified token was issued for this app. It must carry BOTH
- * the project audience and an allowed client id: Zitadel ignores the RFC 8707
- * resource parameter, and a foreign client can obtain the audience by asking
- * for it, so neither is enough alone.
+ * Pure: whether a verified token was issued for this app. It must carry every
+ * required audience AND come from an allowed client: Zitadel ignores the RFC
+ * 8707 resource parameter, and a foreign client can obtain the audiences by
+ * asking for them, so neither check is enough alone.
  */
 export function checkToken(
 	token: VerifiedToken,
@@ -92,7 +97,10 @@ export function checkToken(
 	if (!token.subject.trim()) {
 		return invalid("Token has no subject");
 	}
-	if (!token.audience.includes(policy.audience)) {
+	if (
+		policy.audiences.length === 0 ||
+		!policy.audiences.every((aud) => token.audience.includes(aud))
+	) {
 		return invalid("Token is not for this resource");
 	}
 	if (!token.clientId || !policy.allowedClientIds.includes(token.clientId)) {
@@ -180,9 +188,13 @@ export function protectedResourceMetadata(config: {
 export function bearerChallenge(
 	resourceMetadataUrl: string,
 	error?: { error: string; message: string },
+	scopes: readonly string[] = [],
 ): string {
 	const quote = (v: string) => `"${v.replace(/["\\]/g, "")}"`;
 	const params = [`resource_metadata=${quote(resourceMetadataUrl)}`];
+	if (scopes.length > 0) {
+		params.push(`scope=${quote(scopes.join(" "))}`);
+	}
 	if (error) {
 		params.push(
 			`error=${quote(error.error)}`,

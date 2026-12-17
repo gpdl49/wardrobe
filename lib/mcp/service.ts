@@ -4,8 +4,8 @@ import { db } from "@/lib/db";
 import { badRequest } from "@/lib/http/errors";
 import { getItem, listItems } from "@/lib/items/service";
 import {
-	getLocation,
 	getLocationByCode,
+	getLocationOverview,
 	listLocations,
 } from "@/lib/locations/service";
 import {
@@ -272,7 +272,8 @@ export async function getLocationDetail(
 					input.owner ?? viewer.id,
 				)
 			).id;
-	const location = await getLocation(viewer, id);
+	const max = MCP_PAGE.locationChildren;
+	const location = await getLocationOverview(viewer, id, max);
 	const access = await loadAccess(viewer);
 	const [path, items] = await Promise.all([
 		readableAncestors(access, location),
@@ -282,16 +283,15 @@ export async function getLocationDetail(
 			limit: input.itemLimit,
 		}),
 	]);
-	const max = MCP_PAGE.locationChildren;
 	return {
 		location: {
 			...toMcpLocation(location, webBaseUrl),
 			notes: location.notes,
 			path,
-			children: location.children
-				.slice(0, max)
-				.map((child) => toMcpLocation(child, webBaseUrl)),
-			childrenTruncated: location.children.length > max,
+			children: location.children.map((child) =>
+				toMcpLocation(child, webBaseUrl),
+			),
+			childrenTruncated: location.childrenTruncated,
 			items: items.items,
 			itemsNextCursor: items.nextCursor,
 		},

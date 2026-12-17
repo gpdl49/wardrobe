@@ -20,7 +20,7 @@ import { OTHER_USER, share, userId } from "@/test/helpers/users";
 
 const policy: McpAuthPolicy = {
 	issuer: "https://z.example.test",
-	audience: "wardrobe-mcp-project",
+	audiences: ["wardrobe-mcp-project", "wardrobe-mcp-api"],
 	allowedClientIds: ["mcp-client"],
 	requiredRole: "wardrobe",
 	adminRole: "wardrobe-admin",
@@ -46,7 +46,7 @@ const handler = createMcpHandler(
 			return {
 				issuer: policy.issuer,
 				subject: user.sub,
-				audience: [policy.audience],
+				audience: [...policy.audiences],
 				clientId: "mcp-client",
 				email: user.email,
 				username: user.username,
@@ -367,6 +367,40 @@ describeWithDb("MCP tools", () => {
 			}),
 		);
 		expect(response.status).toBe(403);
+	});
+
+	it("bounds a location's children and items", async () => {
+		const aliceId = await userId(ALICE);
+		const closet = await makeLocation({ ownerId: aliceId, kind: "closet" });
+		for (let i = 0; i < 52; i++) {
+			await makeLocation({
+				ownerId: aliceId,
+				code: `K-${String(i).padStart(2, "0")}`,
+				parentId: closet.id,
+			});
+		}
+		for (let i = 0; i < 12; i++) {
+			await makeItem({ ownerId: aliceId, locationId: closet.id });
+		}
+		const { location } = await ok<{
+			location: {
+				children: Ids;
+				childrenTruncated: boolean;
+				items: Ids;
+				itemsNextCursor: string | null;
+				itemCount: number;
+			};
+		}>("alice", "get_location", { locationId: closet.id, itemLimit: 5 });
+		expect(location.children).toHaveLength(50);
+		expect(location.childrenTruncated).toBe(true);
+		expect(location.items).toHaveLength(5);
+		expect(location.itemCount).toBe(12);
+		const more = await ok<{ items: Ids }>("alice", "search_items", {
+			location: closet.id,
+			cursor: location.itemsNextCursor,
+			limit: 25,
+		});
+		expect(more.items).toHaveLength(7);
 	});
 
 	it("pages in bounded steps", async () => {

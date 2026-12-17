@@ -3,7 +3,9 @@ import { InvalidTokenError, type VerifiedToken } from "@/lib/mcp/auth";
 import {
 	AuthServerError,
 	createIntrospectionVerifier,
-	createZitadelRoleLookup,
+	introspectedRoles,
+	rolesClaimName,
+	rolesFromClaim,
 } from "@/lib/mcp/zitadel";
 
 const issuer = "https://z.example.test";
@@ -19,6 +21,9 @@ const active = {
 	token_type: "Bearer",
 	exp,
 	username: "one@example.test",
+	[rolesClaimName("900")]: { wardrobe: { org1: "org1.example.test" } },
+	// Another project's roles are never read.
+	[rolesClaimName("901")]: { "wardrobe-admin": { org1: "org1.example.test" } },
 };
 
 function introspect(body: unknown, status = 200) {
@@ -30,6 +35,8 @@ function introspect(body: unknown, status = 200) {
 		issuer: `${issuer}/`,
 		clientId: "wardrobe-mcp-api",
 		clientSecret: "s3cret:+",
+		projectId: "900",
+		roleOrgId: "org1",
 		fetch: fetch as unknown as typeof globalThis.fetch,
 		now: () => now,
 	});
@@ -46,6 +53,7 @@ describe("createIntrospectionVerifier", () => {
 			clientId: "client-1",
 			email: null,
 			username: "one@example.test",
+			roles: ["wardrobe"],
 		});
 		const [url, init] = fetch.mock.calls[0] ?? [];
 		expect(url).toBe(`${issuer}/oauth/v2/introspect`);
@@ -68,6 +76,7 @@ describe("createIntrospectionVerifier", () => {
 		["expired", { ...active, exp: now / 1000 - 1 }],
 		["missing exp", { ...active, exp: undefined }],
 		["missing subject", { ...active, sub: undefined }],
+		["delegated (RFC 8693 act)", { ...active, act: { sub: "agent" } }],
 	])("rejects a token that is %s", async (_, body) => {
 		const { verify } = introspect(body);
 		await expect(verify("t")).rejects.toBeInstanceOf(InvalidTokenError);
@@ -84,6 +93,8 @@ describe("createIntrospectionVerifier", () => {
 			issuer,
 			clientId: "a",
 			clientSecret: "b",
+			projectId: "900",
+			roleOrgId: "org1",
 			fetch: (async () => {
 				throw new TypeError("fetch failed");
 			}) as unknown as typeof fetch,
@@ -92,138 +103,43 @@ describe("createIntrospectionVerifier", () => {
 	});
 });
 
-const token: VerifiedToken = {
-	issuer,
-	subject: "user-1",
-	audience: ["wardrobe-mcp-project"],
-	clientId: "client-1",
-};
-
-type Route = (body: unknown) => Response;
-
-function roleLookup(routes: { user: Response; grants?: Route[] }) {
-	const grantPages = [...(routes.grants ?? [])];
-	const bodies: unknown[] = [];
-	const fetch = vi.fn(
-		async (url: string | URL | Request, init?: RequestInit) => {
-			const path = new URL(String(url)).pathname;
-			expect(new Headers(init?.headers).get("authorization")).toBe(
-				"Bearer lookup-token",
-			);
-			if (path === "/v2/users/user-1") return routes.user;
-			if (path === "/management/v1/users/grants/_search") {
-				const body = JSON.parse(String(init?.body));
-				bodies.push(body);
-				const next = grantPages.shift();
-				return next ? next(body) : Response.json({ result: [] });
-			}
-			return new Response(null, { status: 404 });
-		},
-	);
-	const lookup = createZitadelRoleLookup({
-		issuer,
-		projectId: "homestacks",
-		accessToken: async () => "lookup-token",
-		fetch: fetch as unknown as typeof globalThis.fetch,
-	});
-	return { lookup, bodies };
-}
-
-const activeHuman = () =>
-	Response.json({
-		user: { userId: "user-1", state: "USER_STATE_ACTIVE", human: {} },
-	});
-
-describe("createZitadelRoleLookup", () => {
-	it("returns role keys from active grants on the project", async () => {
-		const { lookup, bodies } = roleLookup({
-			user: activeHuman(),
-			grants: [
-				() =>
-					Response.json({
-						result: [
-							{
-								state: "USER_GRANT_STATE_ACTIVE",
-								projectId: "homestacks",
-								roleKeys: ["wardrobe", "user"],
-							},
-							{
-								state: "USER_GRANT_STATE_INACTIVE",
-								projectId: "homestacks",
-								roleKeys: ["wardrobe-admin"],
-							},
-							{
-								state: "USER_GRANT_STATE_ACTIVE",
-								projectId: "other",
-								roleKeys: ["wardrobe-admin"],
-							},
-						],
-					}),
-			],
-		});
-		expect(await lookup(token)).toEqual(["wardrobe", "user"]);
-		expect(bodies[0]).toEqual({
-			query: { offset: 0, limit: 100, asc: true },
-			queries: [
-				{ userIdQuery: { userId: "user-1" } },
-				{ projectIdQuery: { projectId: "homestacks" } },
-			],
-		});
-	});
-
-	it("pages through grants", async () => {
-		const full = Array.from({ length: 100 }, () => ({
-			state: "USER_GRANT_STATE_ACTIVE",
-			projectId: "homestacks",
-			roleKeys: ["user"],
-		}));
-		const { lookup, bodies } = roleLookup({
-			user: activeHuman(),
-			grants: [
-				() => Response.json({ result: full }),
-				() =>
-					Response.json({
-						result: [
-							{ state: "USER_GRANT_STATE_ACTIVE", roleKeys: ["wardrobe"] },
-						],
-					}),
-			],
-		});
-		expect(await lookup(token)).toEqual(["user", "wardrobe"]);
+describe("rolesFromClaim", () => {
+	it("keeps roles granted in the expected organisation", () => {
 		expect(
-			bodies.map((b) => (b as { query: { offset: number } }).query.offset),
-		).toEqual([0, 100]);
+			rolesFromClaim(
+				{
+					wardrobe: { org1: "org1.example.test" },
+					"wardrobe-admin": { other: "other.example.test" },
+					user: { org1: "org1.example.test", other: "x" },
+				},
+				"org1",
+			),
+		).toEqual(["wardrobe", "user"]);
 	});
 
 	it.each([
-		["missing", new Response(null, { status: 404 })],
-		[
-			"deactivated",
-			Response.json({
-				user: { userId: "user-1", state: "USER_STATE_INACTIVE", human: {} },
-			}),
-		],
-		[
-			"a machine user",
-			Response.json({
-				user: { userId: "user-1", state: "USER_STATE_ACTIVE", machine: {} },
-			}),
-		],
-	])("grants nothing to a user who is %s", async (_, user) => {
-		const { lookup, bodies } = roleLookup({ user });
-		expect(await lookup(token)).toEqual([]);
-		expect(bodies).toEqual([]);
+		["missing", undefined],
+		["empty", {}],
+		["a list", ["wardrobe"]],
+		["a string", "wardrobe"],
+		["grants without org maps", { wardrobe: true, user: null }],
+		["an org list instead of a map", { wardrobe: ["org1"] }],
+	])("denies a claim that is %s", (_, value) => {
+		expect(rolesFromClaim(value, "org1")).toEqual([]);
 	});
+});
 
-	it("reports a failing lookup instead of treating it as no role", async () => {
-		const { lookup } = roleLookup({
-			user: new Response(null, { status: 500 }),
-		});
-		await expect(lookup(token)).rejects.toBeInstanceOf(AuthServerError);
-		const grants = roleLookup({
-			user: activeHuman(),
-			grants: [() => new Response(null, { status: 403 })],
-		});
-		await expect(grants.lookup(token)).rejects.toBeInstanceOf(AuthServerError);
+describe("introspectedRoles", () => {
+	it("reports the roles the verifier read, or none", async () => {
+		const token: VerifiedToken = {
+			issuer,
+			subject: "user-1",
+			audience: ["wardrobe-mcp-project"],
+			clientId: "client-1",
+		};
+		expect(await introspectedRoles({ ...token, roles: ["wardrobe"] })).toEqual([
+			"wardrobe",
+		]);
+		expect(await introspectedRoles(token)).toEqual([]);
 	});
 });

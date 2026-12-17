@@ -14,7 +14,7 @@ import { AuthServerError } from "@/lib/mcp/zitadel";
 
 const policy: McpAuthPolicy = {
 	issuer: "https://z.example.test",
-	audience: "wardrobe-mcp-project",
+	audiences: ["wardrobe-mcp-project", "wardrobe-mcp-api"],
 	allowedClientIds: ["claude-client", "codex-client"],
 	requiredRole: "wardrobe",
 	adminRole: "wardrobe-admin",
@@ -23,7 +23,7 @@ const policy: McpAuthPolicy = {
 const good: VerifiedToken = {
 	issuer: policy.issuer,
 	subject: "sub-1",
-	audience: ["wardrobe-mcp-project"],
+	audience: ["wardrobe-mcp-project", "wardrobe-mcp-api"],
 	clientId: "claude-client",
 };
 
@@ -169,13 +169,18 @@ describe("MCP auth boundary", () => {
 		["no subject", { ...good, subject: " " }],
 		["the wrong audience", { ...good, audience: ["homestacks-project"] }],
 		["no audience", { ...good, audience: [] }],
+		[
+			"the project but not the API app audience",
+			{ ...good, audience: ["wardrobe-mcp-project"] },
+		],
+		[
+			"the API app but not the project audience",
+			{ ...good, audience: ["wardrobe-mcp-api"] },
+		],
 		["a client that is not allowed", { ...good, clientId: "foreign" }],
 		["no client", { ...good, clientId: null }],
 		// Zitadel lets a foreign client request the audience: still refused.
-		[
-			"the audience but a foreign client",
-			{ ...good, audience: ["wardrobe-mcp-project"], clientId: "foreign" },
-		],
+		["the audience but a foreign client", { ...good, clientId: "foreign" }],
 	])("401s a token with %s, before looking up roles", async (_, token) => {
 		const { handler, currentRoles } = setup({ tokens: { t: token } });
 		const response = await handler(

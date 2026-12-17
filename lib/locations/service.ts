@@ -123,6 +123,42 @@ export async function getLocation(viewer: Viewer, id: string) {
 	};
 }
 
+/**
+ * A location and its readable children without its items, for callers that
+ * page items separately (lib/mcp). At most `childLimit` children are loaded.
+ */
+export async function getLocationOverview(
+	viewer: Viewer,
+	id: string,
+	childLimit: number,
+) {
+	const ctx = await loadAccess(viewer);
+	const location = await db().location.findUnique({
+		where: { id: parseId(id) },
+		include: withItemCount,
+	});
+	if (!location || !readable(ctx, location)) {
+		throw notFound("Location not found");
+	}
+	// Children share the parent's owner; with access to the parent through a
+	// share or the wardrobe, every child is readable too (shares cover nested
+	// locations), so the database limit matches what is shown.
+	const children = await db().location.findMany({
+		where: { parentId: location.id, ownerId: location.ownerId },
+		include: withItemCount,
+		orderBy: [{ code: "asc" }, { id: "asc" }],
+		take: childLimit + 1,
+	});
+	const visible = children
+		.filter((child) => readable(ctx, child))
+		.slice(0, childLimit);
+	return {
+		...present(ctx, location),
+		children: visible.map((child) => present(ctx, child)),
+		childrenTruncated: children.length > childLimit,
+	};
+}
+
 /** Looks only in one wardrobe (default the caller's), never across owners. */
 export async function getLocationByCode(
 	viewer: Viewer,

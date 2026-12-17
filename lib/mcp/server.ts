@@ -52,6 +52,8 @@ export type McpServerConfig = {
 	policy: McpAuthPolicy;
 	/** Advertised in WWW-Authenticate on 401 and 403. */
 	resourceMetadataUrl: string;
+	/** Scopes a client requests; advertised in the challenge. */
+	scopes?: readonly string[];
 	/** Browser origins allowed to call; requests without Origin are allowed. */
 	allowedOrigins: readonly string[];
 	webBaseUrl?: string;
@@ -148,7 +150,11 @@ export function createMcpHandler(config: McpServerConfig, deps: McpDeps) {
 			},
 			status,
 			{
-				"WWW-Authenticate": bearerChallenge(config.resourceMetadataUrl, error),
+				"WWW-Authenticate": bearerChallenge(
+					config.resourceMetadataUrl,
+					error,
+					config.scopes,
+				),
 			},
 		);
 

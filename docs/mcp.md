@@ -2,11 +2,15 @@
 
 A first-party, read-only [MCP](https://modelcontextprotocol.io) server so an
 assistant can answer "where is my navy coat?" or "what's in bag B-07?" for
-the signed-in person. Code: [`lib/mcp/`](../lib/mcp/).
+the signed-in person. Code: [`lib/mcp/`](../lib/mcp/), routes
+[`app/mcp`](../app/mcp/route.ts) and
+[`app/.well-known/oauth-protected-resource/mcp`](../app/.well-known/oauth-protected-resource/mcp/route.ts),
+forwarder [`services/native-gateway/mcp.go`](../services/native-gateway/mcp.go).
 
-**Status: not routed.** `createMcpHandler` is built and tested, but no app
-route, environment variable or deployment uses it yet. It goes live only
-after the launch gate below.
+**Status: off by default.** Both routes return 404 and the gateway forwards
+nothing until `MCP_ENABLED=true`, every required setting is valid, and
+`WARDROBE_MCP_HOST` is set on the gateway. Activation is a Homestacks
+change, gated on the items under "Launch gate".
 
 ## Tools
 
@@ -52,9 +56,26 @@ Tool failures return as tool results with `isError: true` and
 
 ## Transport
 
-Streamable HTTP, stateless: every `POST` is authenticated on its own and
-gets one JSON response. There are no sessions and no SSE, and `GET` returns
-405. The server supports:
+Canonical resource: `https://wardrobe-mcp.vidur.xyz/mcp`. Its own hostname
+goes to the Wardrobe native gateway, which forwards only two exact paths to
+the app on `127.0.0.1:3000`:
+
+- `POST|GET|DELETE /mcp`
+- `GET /.well-known/oauth-protected-resource/mcp` (RFC 9728, path-inserted;
+  there's no root metadata document)
+
+On this host the gateway does no token check (the app introspects), forwards
+a single `Authorization: Bearer` plus `Accept`, `Content-Type`, `User-Agent`,
+`Origin`, `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, sets `Host` to
+the MCP host, drops cookies and every `X-Forwarded-*` header, strips
+`Set-Cookie`, and caps bodies at 1 MiB. Anything else on the MCP host gets a
+404. The native API host and `/healthz` are unchanged. The app answers only
+when `Host` is the resource's host, so the browser oauth2-proxy on
+`wardrobe.vidur.xyz` can't reach the endpoint.
+
+The server is stateless Streamable HTTP: every `POST` is authenticated on its
+own and gets one JSON response. There are no sessions and no SSE, and `GET`
+returns 405. It supports:
 
 - `2026-07-28`: `server/discover`, with the version in `_meta` matching the
   `MCP-Protocol-Version` header, and `Mcp-Method` and `Mcp-Name` matching the
@@ -63,50 +84,76 @@ gets one JSON response. There are no sessions and no SSE, and `GET` returns
   `MCP-Protocol-Version` header on every request.
 
 Any other version gets a 400 with error `-32022`. A browser `Origin` that
-isn't in `allowedOrigins` gets a 403.
+isn't in `MCP_ALLOWED_ORIGINS` gets a 403.
 
 ## Authentication
 
-This follows the shared auth contract proved against Zitadel v4.19.2 (see the
-Homestacks MCP auth design). Each person signs in with the authorization code
-flow and S256 PKCE through a pre-registered public client. The access token
-is opaque. The shared BB gateway credential can't carry a human identity, so
-clients connect directly.
+This follows the shared contract proved against Zitadel v4.19.2 (Homestacks
+`docs/mcp-authorization.md`). Each person signs in with the authorization
+code flow and S256 PKCE through a pre-registered public client (Codex:
+`wardrobe-mcp-codex`), requesting `openid offline_access
+urn:zitadel:iam:org:project:id:<MCP_INTROSPECTION_CLIENT_ID>:aud`. The
+metadata and every 401/403 challenge advertise these scopes. Access tokens
+are opaque.
 
-On every request:
+On every request, with no caching:
 
 1. **Introspection** (`createIntrospectionVerifier`, RFC 7662) uses HTTP
-   Basic as the MCP project's API app (`wardrobe-mcp-api`). The token must be
-   `active`, have `token_type` `Bearer`, and have a future `exp`. ID and
-   refresh tokens come back inactive.
-2. **Token policy** (`checkToken`): the fixed issuer, a subject, the exact
-   Wardrobe MCP project audience, **and** a `client_id` on the allowlist.
-   Both the audience and the client ID are required: Zitadel ignores the
-   `resource` parameter, and a foreign client can request the audience. A
-   failure is a 401 with `WWW-Authenticate: Bearer resource_metadata=…,
-   error="invalid_token"`. A missing token is a 401 with just
-   `resource_metadata`.
-3. **Current role** (`createZitadelRoleLookup`): the user must be an active
-   human (`GET /v2/users/<sub>`), and the role keys come from active grants
-   on the Homestacks project (`POST /management/v1/users/grants/_search`,
-   paged). Without `wardrobe`, the request gets a 403
-   `insufficient_scope`. If Zitadel can't answer, the request gets a 503;
-   it never falls back to "no role".
+   Basic as the API app in the Homestacks project. The token must be
+   `active` (a deactivated user's isn't), have `token_type` `Bearer`, a
+   future `exp`, `iss` and `sub`, and no `act` claim (delegated tokens are
+   refused). ID and refresh tokens come back inactive.
+2. **Token policy** (`checkToken`): the fixed issuer, a subject, **both**
+   audiences (the dedicated `wardrobe-mcp` project and the API app's client
+   ID), **and** a `client_id` on the allowlist. Zitadel ignores `resource`,
+   and a foreign client can request the audiences, so both checks are
+   required. A failure is a 401 `invalid_token`.
+3. **Current roles** (`introspectedRoles`): the live
+   `urn:zitadel:iam:org:project:<MCP_ROLES_PROJECT_ID>:roles` claim from the
+   same introspection response, here the existing Homestacks grants. A role
+   counts only if its org map names `MCP_ROLE_ORG_ID`. A missing, empty or
+   malformed claim means no roles. Without `wardrobe`, the request gets a
+   403 `insufficient_scope`, so removing a grant takes effect while a token
+   is still active. No management credential is involved.
 4. **User**: `users.sub` is the subject, the same one oauth2-proxy gives the
    web app. A first-time user gets a row. An existing row isn't overwritten
    from token claims.
 
-`protectedResourceMetadata()` builds the RFC 9728 document for
-`/.well-known/oauth-protected-resource`.
+If Zitadel can't answer, the request gets a 503; it never falls back to "no
+role". The verifier and role source are injected (`McpDeps`), so the policy
+can change without touching the tools.
 
-## Launch gate (before any route or deployment)
+## Configuration
 
-- Homestacks GitOps creates the Wardrobe MCP project, `wardrobe-mcp-api`,
-  and the public client IDs.
-- A least-privilege read identity is proved for the role lookup. The proof
-  used a disposable IAM_OWNER.
-- Compatibility with the selected product clients is checked in a browser.
-- `docs/wardrobe.md` in gpdl49/homestacks gets the MCP endpoint, its
-  environment variables and the metadata URL (contract first).
-- Then: an `app/mcp` route, the well-known metadata route, environment
-  parsing in `lib/env`, and the Homestacks ingress. None of these exist yet.
+App container (all server-side; `lib/mcp/config.ts` validates them and turns
+the pilot off, logging variable names only, if any is wrong):
+
+| Variable | Value | Source |
+| --- | --- | --- |
+| `MCP_ENABLED` | `true` | plain |
+| `MCP_RESOURCE_URL` | `https://wardrobe-mcp.vidur.xyz/mcp` | plain |
+| `MCP_ISSUER` | `https://z.vidur.xyz` | plain |
+| `MCP_AUDIENCE` | `wardrobe-mcp` project ID | `wardrobe-mcp-zitadel/project_id` |
+| `MCP_CLIENT_IDS` | allowed public client IDs, comma-separated | `wardrobe-mcp-zitadel/oidc_client_id` |
+| `MCP_INTROSPECTION_CLIENT_ID` | API app client ID | `wardrobe-mcp-zitadel/introspection_client_id` |
+| `MCP_INTROSPECTION_CLIENT_SECRET` | API app secret | `wardrobe-mcp-zitadel/introspection_client_secret` |
+| `MCP_ROLES_PROJECT_ID` | `382791829931688161` (Homestacks); default `MCP_AUDIENCE` | plain |
+| `MCP_ROLE_ORG_ID` | `382757101732167899` | plain |
+| `MCP_WEB_BASE_URL` | `https://wardrobe.vidur.xyz` (optional; result links) | plain |
+| `MCP_ALLOWED_ORIGINS` | optional, comma-separated | plain |
+
+Role keys are `REQUIRED_GROUP` (`wardrobe`) and `ADMIN_GROUP`
+(`wardrobe-admin`). Native gateway container: `WARDROBE_MCP_HOST=wardrobe-mcp.vidur.xyz`
+(it must differ from `WARDROBE_NATIVE_HOST`).
+
+## Launch gate (before activation)
+
+- The Homestacks provisioning PR (MCP project, API app, Codex client,
+  `wardrobe-mcp-zitadel` Secret via ESO) is reviewed and applied.
+- A Homestacks deployment change sets the env above, then adds an HTTPRoute
+  for `wardrobe-mcp.vidur.xyz` (`/mcp` and the metadata path) to the
+  gateway's Service port.
+- Browser login, code exchange and refresh with the product client against
+  the production URL.
+- An MCP section is added to `docs/wardrobe.md` in gpdl49/homestacks
+  (contract first).
