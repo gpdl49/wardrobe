@@ -77,6 +77,22 @@ const envSchema = z
 			z.enum(["true", "false"]).transform((v) => v === "true"),
 			"true",
 		),
+		/**
+		 * MCP pilot (docs/mcp.md). Plain strings on purpose: lib/mcp/config
+		 * validates them, so a bad MCP setting turns the pilot off instead of
+		 * stopping the app.
+		 */
+		MCP_ENABLED: optional(z.string()),
+		MCP_RESOURCE_URL: optional(z.string()),
+		MCP_ISSUER: optional(z.string()),
+		MCP_AUDIENCE: optional(z.string()),
+		MCP_CLIENT_IDS: optional(z.string()),
+		MCP_INTROSPECTION_CLIENT_ID: optional(z.string()),
+		MCP_INTROSPECTION_CLIENT_SECRET: optional(z.string()),
+		MCP_ROLES_PROJECT_ID: optional(z.string()),
+		MCP_ROLE_ORG_ID: optional(z.string()),
+		MCP_WEB_BASE_URL: optional(z.string()),
+		MCP_ALLOWED_ORIGINS: optional(z.string()),
 		/** Apple App IDs (<team>.<bundle>) for universal links (AASA). */
 		IOS_APP_IDS: optional(
 			z
