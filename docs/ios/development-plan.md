@@ -97,7 +97,7 @@ table below.
 | WP6 Locations + scan | `App/Sources/Features/Locations/**`, `App/Sources/Features/Scan/**`, `AppTests/Location*`, `AppTests/Scan*` | `LocationsView.swift`, `LocationDetailView.swift`, `LocationCodeResolverView.swift`, `ScannerView.swift` |
 | WP7 Pack/unpack | `App/Sources/Features/Pack/**`, `AppTests/Pack*` | `PackView.swift`, `UnpackView.swift`, `SessionSummaryView.swift` |
 | WP8 Sharing, settings, sign-in | `App/Sources/Features/Sharing/**`, `Settings/**`, `SignIn/**`, `AppTests/Sharing*`, `AppTests/Settings*` | `SharingView.swift`, `SettingsView.swift`, `SignInView.swift`, `NoAccessView.swift` |
-| WP9 Server + CI | `app/.well-known/**`, `lib/env.ts` (add `IOS_APP_IDS` only), `lib/apple/**`, `test/**/aasa*`, `.github/workflows/ios.yaml`, `ios/ExportOptions.plist`, `ios/scripts/**`, `README.md` (iOS section only) | none |
+| WP9 Server + CI | `app/.well-known/**`, `lib/env.ts` (add `IOS_APP_IDS` only), `lib/apple/**`, `test/**/aasa*`, `.github/workflows/ios.yaml`, `ios/ci_scripts/**`, `README.md` (iOS section only) | none |
 
 `FixtureWardrobeAPI` is shared: a package may fill in only the methods that
 currently throw `unimplemented` and that it needs (WP5: `runAnalyses`,
@@ -325,35 +325,10 @@ tests) natively.
   (optional, comma-separated, each `^[A-Z0-9]{10}\.[A-Za-z0-9.-]+$`), unit
   test of the body builder, route test. Add `IOS_APP_IDS` to `.env.example`
   (commented). Run `aube run --no-install lint`, `typecheck`, `test`, `build`.
-- `.github/workflows/ios.yaml` (jactionlint-clean, actions pinned by SHA like
-  `ci.yaml`, `permissions: contents: read`):
-  - Triggers: `pull_request` and `push` to `main` with `paths: [ios/**,
-    docs/ios/**, .github/workflows/ios.yaml]`, plus `workflow_dispatch`.
-  - Both jobs use GitHub's `xcode-27` runner and pin Xcode 27.2 with
-    `DEVELOPER_DIR`.
-  - `test` installs `xcodegen` (mise, pinned version), runs `swift test`
-    for WardrobeKit, generates the project, tests on an iPhone simulator
-    and builds for an iPad simulator, both on iOS 27.2 and unsigned.
-  - `testflight` job: needs `test`; only on `push` to `main` or
-    `workflow_dispatch` on `main`; `concurrency: ios-testflight`
-    (no cancel). Fails fast with clear messages when `ASC_KEY_ID`,
-    `ASC_ISSUER_ID`, `ASC_KEY_P8` or `vars.IOS_OIDC_CLIENT_ID` is missing.
-    Writes the key to `$RUNNER_TEMP/AuthKey.p8` (umask 077), `xcodebuild
-    archive` (Release, `generic/platform=iOS`,
-    `CURRENT_PROJECT_VERSION=${{ github.run_number }}`,
-    `WARDROBE_OIDC_CLIENT_ID=${{ vars.IOS_OIDC_CLIENT_ID }}`,
-    `-allowProvisioningUpdates` + `-authenticationKeyPath/-ID/-IssuerID`),
-    verifies the archived app was built with iOS SDK 27 or later, then
-    runs `xcodebuild -exportArchive` with `ios/ExportOptions.plist`
-    (`method: app-store-connect`, `destination: upload`, `teamID:
-    2J2LYH5QBS`, `signingStyle: automatic`, `uploadSymbols: true`,
-    `manageAppVersionAndBuildNumber: false`), and always deletes the key.
-    Uploads the `.xcarchive` logs on failure as an artifact.
-  - `ios/scripts/` only if a step is too long for YAML (keep them POSIX sh,
-    `set -eu`).
+- [iOS CI and delivery](setup.md) describes the current GitHub build and unit
+  test workflow and the Xcode Cloud archive and distribution workflow.
 - README: short "iOS app" section linking `docs/ios/`.
-- **Tests**: AASA unit + route tests; `jactionlint` passes on the workflow;
-  `xcodebuild -exportArchive` options validated with `plutil -lint`.
+- **Tests**: AASA unit and route tests, with workflow lint via `jactionlint`.
 
 ## Integration checklist (lead, phase 2)
 

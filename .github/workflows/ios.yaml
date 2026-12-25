@@ -2,28 +2,14 @@ name: iOS
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "ios/**"
-      - "docs/ios/**"
-      - ".github/scripts/wardrobe-ios-release.sh"
       - ".github/workflows/ios.yaml"
-      - ".release-please-manifest.json"
   pull_request:
     paths:
       - "ios/**"
-      - "docs/ios/**"
-      - ".github/scripts/wardrobe-ios-release.sh"
       - ".github/workflows/ios.yaml"
-      - ".release-please-manifest.json"
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: Wardrobe release mode
-        type: choice
-        options: [upload, verify-signed, verify-unsigned]
-        default: upload
 
 permissions:
   contents: read
@@ -34,48 +20,35 @@ concurrency:
 
 jobs:
   test:
-    uses: gpdl49/ios-shared/.github/workflows/ios-checks.yml@d4a752f38d324a19fd3aeb09d5a78611f75a3bc4
-    with:
-      project: ios/Wardrobe.xcodeproj
-      scheme: Wardrobe
-      package-path: ios/Packages/WardrobeKit
-      xcodegen-version: "2.46.0"
-      runner-profile: hosted
+    name: Test iOS
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-  verify-unsigned:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify-unsigned')
-    uses: gpdl49/ios-shared/.github/workflows/ios-release.yml@227b7946a2d176425eb919fc32f4e697e0208d80
-    with:
-      project: ios/Wardrobe.xcodeproj
-      scheme: Wardrobe
-      xcodegen-version: "2.46.0"
-      runner-profile: hosted
-      mode: verify-unsigned
-      release-driver: .github/scripts/wardrobe-ios-release.sh
-      bundle-id: xyz.vidur.wardrobe
-      build-number: ${{ format('{0}', github.run_number) }}
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install: false
 
-  testflight:
-    needs: test
-    if: >-
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'verify-signed') ||
-      (vars.WARDROBE_NATIVE_RELEASE_READY == 'true' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'upload'))))
-    uses: gpdl49/ios-shared/.github/workflows/ios-release.yml@227b7946a2d176425eb919fc32f4e697e0208d80
-    with:
-      project: ios/Wardrobe.xcodeproj
-      scheme: Wardrobe
-      xcodegen-version: "2.46.0"
-      runner-profile: hosted
-      mode: ${{ inputs.mode || 'upload' }}
-      release-driver: .github/scripts/wardrobe-ios-release.sh
-      bundle-id: xyz.vidur.wardrobe
-      export-options: ios/ExportOptions.plist
-      build-number: ${{ format('{0}', github.run_number) }}
-      ios-development-team: "2J2LYH5QBS"
-      ios-oidc-client-id: ${{ vars.IOS_OIDC_CLIENT_ID }}
-    secrets:
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      - name: Check Xcode and generate the project
+        run: |
+          xcodebuild -version
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
+          mise install xcodegen@2.46.0
+          mise exec xcodegen@2.46.0 -- xcodegen generate --spec ios/project.yml
+
+      - name: Test WardrobeKit
+        run: swift test --package-path ios/Packages/WardrobeKit
+
+      - name: Build and run app unit tests
+        run: |
+          device=$(xcrun simctl create "Wardrobe CI $GITHUB_RUN_ID" 'iPhone 17' com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          trap 'xcrun simctl delete "$device" || true' EXIT
+          xcodebuild test -project ios/Wardrobe.xcodeproj -scheme Wardrobe \
+            -destination "platform=iOS Simulator,id=$device" \
+            -destination-timeout 120 -parallel-testing-enabled NO \
+            -only-testing:WardrobeTests CODE_SIGNING_ALLOWED=NO

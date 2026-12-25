@@ -8,7 +8,7 @@ links use `https://wardrobe.vidur.xyz`.
 |-----|------|
 | [api-contract.md](api-contract.md) | Names, auth, request rules, photos, uploads, deep links, server additions, screen → endpoint map |
 | [development-plan.md](development-plan.md) | Work packages, file ownership, per-package contracts and acceptance tests, review and release sequence |
-| [setup.md](setup.md) | One-time manual steps: Apple Developer, App Store Connect, API key, GitHub secrets, TestFlight |
+| [setup.md](setup.md) | GitHub checks, Xcode Cloud setup and TestFlight delivery |
 
 ## How it works
 
@@ -45,16 +45,15 @@ iPhone / iPad                         Centerpoint (wardrobe-system pod)
   `.sidebarAdaptable` is a tab bar on iPhone and a sidebar on iPad; screens
   use size classes for multi-column grids and side-by-side detail layouts on
   iPad (all orientations, Split View and Stage Manager).
-- **Releases** use shared GitHub-hosted workflows. Pull requests verify an
-  unsigned archive. Protected `main` uses the `ios-testflight` environment for
-  signed verification and can upload once native distribution is enabled.
+- **CI and delivery** use one GitHub-hosted job for builds and unit tests,
+  and Xcode Cloud for signed archives, TestFlight and App Store delivery.
 
 ## Code layout
 
 ```
 ios/
   project.yml                 XcodeGen spec (Wardrobe.xcodeproj is generated, gitignored)
-  ExportOptions.plist         App Store Connect export (CI)
+  ci_scripts/                Xcode Cloud project generation
   App/Sources/                SwiftUI app: AppModel, Router, RootView, Features/*, UI/*
   App/Resources/              Asset catalog
   AppTests/                   App unit tests (Swift Testing, simulator)

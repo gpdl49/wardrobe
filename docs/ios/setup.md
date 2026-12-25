@@ -1,173 +1,85 @@
-# Wardrobe iOS: one-time setup (manual steps)
+# Wardrobe iOS CI and delivery
 
-Everything here is done once, by hand, by the account holder. CI does the
-rest: once native distribution is enabled, an eligible push to protected
-`main` archives a signed build and uploads it to TestFlight automatically.
+GitHub Actions runs one hosted macOS job, **Test iOS**, for pull requests and
+pushes to `main` that touch `ios/**` or `.github/workflows/ios.yaml`. It builds
+the app and runs app unit tests on one iPhone simulator, plus the WardrobeKit
+unit tests on the same runner. New commits cancel the previous run for the same
+PR. Linux CI and container publishing stay on GitHub Actions.
 
-Commands are for fish (your terminal). Do the sections in order; 1–4 can be
-done while the app is being built, 5 needs the homestacks PR merged.
+The required GitHub checks on `main` are `check` and `conventional`. **Test iOS**
+is path-filtered and should stay optional so other PRs can merge. Xcode Cloud
+handles iOS archives, signing, TestFlight and App Store build delivery. The
+split is explicit. A queued GitHub job stays on GitHub. Use a separate scheduled
+or manually started Xcode Cloud workflow for UI tests and additional devices if
+needed. Apple Developer Program membership includes 25 Xcode Cloud compute hours
+per month. Unused hours expire at the end of the month.
 
-## 0. What you end up with
+## App Store Connect cutover
 
-| Where | Name | Kind | Value |
-|-------|------|------|-------|
-| GitHub `gpdl49/wardrobe` → Settings → Environments | `ios-testflight` | environment | Deployment allowed from the protected `main` branch |
-| Settings → Secrets and variables → Actions → **Repository secrets** | `ASC_KEY_ID` | secret | App Store Connect API key ID (10 chars) |
-| same | `ASC_ISSUER_ID` | secret | Issuer ID (UUID) |
-| same | `ASC_KEY_P8` | secret | Full text of `AuthKey_<KEYID>.p8`, including the `-----BEGIN PRIVATE KEY-----` lines |
-| Settings → Secrets and variables → Actions → **Variables** | `IOS_OIDC_CLIENT_ID` | variable | Client ID of the Zitadel app `wardrobe-ios` (not secret) |
-| Apple Developer | App ID `xyz.vidur.wardrobe` | identifier | Associated Domains capability on |
-| App Store Connect | App "Wardrobe" record | app | bundle `xyz.vidur.wardrobe` |
-| App Store Connect → TestFlight | Internal group `Owner` | group | you as tester, automatic distribution on |
+1. In **App Store Connect → Apps → Wardrobe → Xcode Cloud → Manage Workflows**,
+   check the existing workflows. Confirm the product is `xyz.vidur.wardrobe`
+   under team `2J2LYH5QBS`, with Associated Domains enabled on the explicit App
+   ID, and the source repository is `gpdl49/wardrobe`. If the product has never
+   been onboarded, run `mise run ios:generate`, open `ios/Wardrobe.xcodeproj`
+   and start setup from Xcode’s **Product → Xcode Cloud** menu. Give Xcode Cloud
+   access to the repository as part of setup. [Apple’s first workflow guide](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow)
+2. Edit or create the delivery workflow with the settings below. Disable any
+   duplicate PR or all-branch workflow for this product. Keep automatic
+   delivery paused until the validation build passes.
+3. Under **Xcode Cloud → Settings → Build Number**, set **Next Build Number**
+   above the highest build previously uploaded for the current marketing
+   version in TestFlight if the Cloud counter is lower. Xcode Cloud assigns
+   subsequent build numbers. release-please still owns `MARKETING_VERSION` in
+   `ios/project.yml`. [Apple’s build-number instructions](https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds/)
+4. Before merging the cutover PR, manually start the delivery workflow on the
+   trusted migration branch. Confirm **Post-Clone** generates
+   `ios/Wardrobe.xcodeproj` and the shared `Wardrobe` scheme, **Archive** succeeds,
+   and Apple processes the signed build. Confirm the version and build number,
+   install from internal TestFlight, sign in and open a Wardrobe universal link.
+   Apple warns that generated projects can fail before the build. If Cloud
+   reports that the project or scheme is missing before the hook can run,
+   resolve the project reference in Xcode Cloud before merging.
+5. After the cutover lands on `main`, activate the branch start condition. The
+   GitHub release driver and upload job are removed by the cutover. Once the
+   Cloud lane is working and the old credentials have no other consumers,
+   retire the legacy GitHub `ios-testflight` environment, `ASC_KEY_ID`,
+   `ASC_ISSUER_ID`, `ASC_KEY_P8`, `IOS_OIDC_CLIENT_ID` and
+   `WARDROBE_NATIVE_RELEASE_READY`. Revoke the dedicated `wardrobe-ci` API key
+   if it is no longer used.
 
-No certificates or provisioning profiles are created or stored by hand: CI
-uses **cloud signing** (Xcode `-allowProvisioningUpdates` authenticated with
-the API key creates and uses a cloud-managed Apple Distribution certificate
-and an App Store provisioning profile). That is why the key needs the
-**Admin** role.
+### Delivery workflow settings
 
-Team: `2J2LYH5QBS` (Individual, Vidur Butalia), already in `ios/project.yml`.
+| Setting | Value |
+|---|---|
+| Project and scheme | `ios/Wardrobe.xcodeproj`, `Wardrobe` |
+| General | Enable **Restrict Editing** for App Store eligibility |
+| Environment | Xcode 27.2, clean build, `IOS_OIDC_CLIENT_ID` set to the public Zitadel `wardrobe-ios` client ID |
+| Start conditions | **Branch Changes** on `main` only, with **Custom Conditions → Files and Folders** watching `ios/`. Keep manual starts available for release retries. |
+| Actions | One **Archive** for iOS, scheme `Wardrobe` (Release), **Deployment Preparation → TestFlight and App Store** |
+| Post-actions | **TestFlight Internal Testing** for group `Owner`. In **TestFlight → Internal Testing**, create the group and add the account holder if needed. |
 
-## 1. Register the App ID
+Copy the native client ID from the Zitadel console under **Projects →
+homestacks → Applications → wardrobe-ios**. The post-clone hook installs
+checksum-pinned XcodeGen and embeds the client ID without changing the tracked
+project spec. Keep automatic signing enabled. Xcode Cloud manages distribution
+signing and upload without an App Store Connect key in GitHub. Confirm the
+native gateway at `https://wardrobe-api.vidur.xyz/api/me` accepts a Wardrobe
+native session before enabling regular delivery.
+[Apple’s distribution workflow guide](https://developer.apple.com/documentation/xcode/creating-a-workflow-that-builds-your-app-for-distribution)
 
-1. <https://developer.apple.com/account/resources/identifiers/list> → **+** →
-   **App IDs** → **App** → Continue.
-2. Description `Wardrobe`; Bundle ID **Explicit** `xyz.vidur.wardrobe`.
-3. Capabilities: tick **Associated Domains**. Leave the rest off (no push, no
-   iCloud). Continue → Register.
+A green archive and TestFlight delivery makes the build available for App Store
+submission. For a production release, select the processed build on the
+matching App Store version in App Store Connect, complete the listing, and
+submit for App Review. TestFlight builds expire after 90 days.
+[Apple’s build selection guide](https://developer.apple.com/help/app-store-connect/manage-builds/choose-a-build-to-submit/)
 
-(Cloud signing would also create it, but the App Store Connect record in
-step 2 needs the bundle ID to exist first, and the capability must be on for
-universal links.)
-
-## 2. Create the app record in App Store Connect
-
-1. <https://appstoreconnect.apple.com/apps> → **+** → **New App**.
-2. Platforms **iOS**. Name: App Store names are unique across the store and
-   `Wardrobe` is almost certainly taken, so use e.g. **Wardrobe Centerpoint**
-   (only shown in App Store Connect/TestFlight; the home-screen name stays
-   "Wardrobe" from `CFBundleDisplayName`).
-3. Primary language English (U.K.) or (U.S.); Bundle ID
-   `xyz.vidur.wardrobe`; SKU `wardrobe-ios`; User Access **Full Access** →
-   Create.
-4. You never submit it for review. Nothing in "App Information"/"Pricing" is
-   needed for internal TestFlight. If App Store Connect asks you to accept an
-   updated agreement (Business → Agreements), accept the free-apps one.
-
-## 3. Create the App Store Connect API key
-
-1. <https://appstoreconnect.apple.com/access/integrations/api> → **Team
-   Keys**. If the tab says you must request access, click **Request Access**
-   (account holder only), accept, and reload.
-2. **Generate API Key** (or **+**): name `wardrobe-ci`, access **Admin** →
-   Generate. (Admin is required for cloud-managed signing certificates; App
-   Manager can upload builds but cannot create them.)
-3. Note the **Key ID** and the **Issuer ID** shown above the table.
-4. **Download API Key** → `AuthKey_<KEYID>.p8`. It downloads once only.
-
-## 4. Store the key in GitHub
-
-The signed reusable job uses the `ios-testflight` environment. Under
-**Deployment branches and tags**, select **Selected branches and tags** and
-allow the branch `main`. Confirm this policy before dispatching a signed
-run. The Wardrobe caller passes the repository Actions secrets by name.
-
-When setting up or rotating the key, update the repository secrets:
-
-```fish
-cd ~/src/github.com/gpdl49/wardrobe
-gh secret set ASC_KEY_ID --body 'XXXXXXXXXX'
-gh secret set ASC_ISSUER_ID --body 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
-gh secret set ASC_KEY_P8 < ~/Downloads/AuthKey_XXXXXXXXXX.p8
-gh secret list
-gh api repos/gpdl49/wardrobe/environments/ios-testflight/deployment-branch-policies --jq '.branch_policies[] | [.type, .name] | @tsv'
-```
-
-The checks above show secret names and the branch policy. A successful
-`verify-signed` run confirms that the key can sign and export the app.
-
-Then move the `.p8` into 1Password (as a document) and delete it from
-Downloads: `rm ~/Downloads/AuthKey_*.p8`.
-
-## 5. Zitadel client ID → GitHub variable (after the homestacks PR merges)
-
-The homestacks PR adds the native Zitadel app `wardrobe-ios` (Crossplane,
-`clusters/sinkhole/crossplane-system/zitadel-apps/51-oidc-wardrobe-ios.yaml`)
-and configures JWT access tokens and Wardrobe roles for the native gateway.
-Once Flux has applied it, read the generated client ID, either in the
-Zitadel console (<https://z.vidur.xyz/ui/console> → Projects → homestacks →
-Applications → `wardrobe-ios` → Client ID) or:
+## Local device build
 
 ```fish
-kubectl --context vidur-centerpoint -n wardrobe-system get secret wardrobe-ios-oidc -o jsonpath='{.data.client_id}' | base64 -d; echo
-```
-
-and store it:
-
-```fish
-gh variable set IOS_OIDC_CLIENT_ID --body '<client id>'
-```
-
-CI fails fast with a clear message while this variable is missing.
-
-## 6. TestFlight
-
-1. App Store Connect → your app → **TestFlight** → **Internal Testing** →
-   **+** → group `Owner`. Turn on **Automatically distribute builds** (in the
-   group's settings).
-2. Add testers → yourself (the account holder is already an App Store
-   Connect user).
-3. On the iPhone and the iPad: install **TestFlight** from the App Store,
-   sign in with the same Apple ID, accept the invite email (once).
-4. Export compliance is answered by the build itself
-   (`ITSAppUsesNonExemptEncryption = NO`: only HTTPS), so builds go straight
-   to "Ready to Test" after processing (5–15 minutes after the CI upload).
-
-## 7. First build
-
-Publish the gateway image, enable the native route in Homestacks, and verify
-`https://wardrobe-api.vidur.xyz/api/me` with a Wardrobe native session before
-enabling distribution. Verify signed export on `main` by dispatching with
-`-f mode=verify-signed`.
-
-When the native route is ready, set the repository Actions variable
-`WARDROBE_NATIVE_RELEASE_READY=true`. An eligible main push uploads
-automatically. To start an upload by hand:
-
-```fish
-gh workflow run ios.yaml --ref main
-gh run watch
-```
-
-The build number is the existing workflow run number, and the version comes
-from `MARKETING_VERSION` in `ios/project.yml`. Check the build's Apple
-processing status in App Store Connect after the upload completes. When the
-build is ready, open TestFlight → Wardrobe → Install and sign in again.
-
-## Local builds on your own devices (optional)
-
-For a debug build straight from the Mac (no TestFlight):
-
-```fish
-cd ~/src/github.com/gpdl49/wardrobe
-mise run ios:generate       # xcodegen → ios/Wardrobe.xcodeproj
+mise run ios:generate
 open ios/Wardrobe.xcodeproj
 ```
 
-In Xcode: Settings → Accounts → add your Apple ID (team "Vidur Butalia"),
-select the device, Run. Automatic signing creates a development profile for
-connected devices. Enable Developer Mode on the device when iOS asks
-(Settings → Privacy & Security → Developer Mode).
-
-## Costs and limits
-
-- Wardrobe's public repository runs iOS checks and builds on GitHub-hosted
-  macOS runners using the shared hosted profile.
-- TestFlight builds expire after 90 days; any new build resets it.
-
-## Rotating or revoking
-
-- API key: App Store Connect → Integrations → revoke `wardrobe-ci`, generate
-  a new one, redo section 4.
-- Cloud-managed certificates: Certificates, Identifiers & Profiles →
-  Certificates; revoking one just makes the next CI run create another.
+In Xcode, sign in under **Settings → Accounts**, select team Vidur Butalia and
+run on the connected device. Automatic signing creates a development profile.
+Enable Developer Mode on the device if prompted.
