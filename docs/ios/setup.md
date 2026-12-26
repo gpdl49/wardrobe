@@ -38,7 +38,10 @@ per month. Unused hours expire at the end of the month.
    install from internal TestFlight, sign in and open a Wardrobe universal link.
    Apple warns that generated projects can fail before the build. If Cloud
    reports that the project or scheme is missing before the hook can run,
-   resolve the project reference in Xcode Cloud before merging.
+   resolve the project reference in Xcode Cloud before merging. The hook also
+   copies `ios/Package.resolved` into the generated project. Xcode Cloud does
+   not resolve packages automatically, and that lockfile pins Mantis 3.1.1 and
+   ios-shared.
 5. After the cutover lands on `main`, activate the branch start condition. The
    GitHub release driver and upload job are removed by the cutover. Once the
    Cloud lane is working and the old credentials have no other consumers,

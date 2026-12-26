@@ -53,7 +53,9 @@ iPhone / iPad                         Centerpoint (wardrobe-system pod)
 ```
 ios/
   project.yml                 XcodeGen spec (Wardrobe.xcodeproj is generated, gitignored)
+  Package.resolved            App lockfile for ios-shared and Mantis; copied into the generated project
   ci_scripts/                Xcode Cloud project generation
+  scripts/install-package-resolved.sh  Installs Package.resolved after XcodeGen
   App/Sources/                SwiftUI app: AppModel, Router, RootView, Features/*, UI/*
   App/Resources/              Asset catalog
   AppTests/                   App unit tests (Swift Testing, simulator)

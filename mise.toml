@@ -15,7 +15,7 @@ run = "aube install && node scripts/fetch-photo-model.mjs && hk install"
 [tasks."ios:generate"]
 description = "Generate ios/Wardrobe.xcodeproj from ios/project.yml"
 dir = "ios"
-run = "xcodegen generate --quiet"
+run = "xcodegen generate --quiet && scripts/install-package-resolved.sh"
 
 [tasks."ios:test-kit"]
 description = "Run WardrobeKit tests on the Mac (swift test)"

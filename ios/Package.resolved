@@ -1,0 +1,23 @@
+{
+  "originHash" : "36dcbe9a8c4c57b19666dd1aac67857b57c2388c0c544907ed4d8eda85d1904d",
+  "pins" : [
+    {
+      "identity" : "ios-shared",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gpdl49/ios-shared.git",
+      "state" : {
+        "revision" : "227b7946a2d176425eb919fc32f4e697e0208d80"
+      }
+    },
+    {
+      "identity" : "mantis-spm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/guoyingtao/Mantis-spm.git",
+      "state" : {
+        "revision" : "624df712c59c27f2ea1b33fde39e815142bc8ed9",
+        "version" : "3.1.1"
+      }
+    }
+  ],
+  "version" : 3
+}

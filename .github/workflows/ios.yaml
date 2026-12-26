@@ -40,6 +40,7 @@ jobs:
           test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
           mise install xcodegen@2.46.0
           mise exec xcodegen@2.46.0 -- xcodegen generate --spec ios/project.yml
+          ios/scripts/install-package-resolved.sh
 
       - name: Test WardrobeKit
         run: swift test --package-path ios/Packages/WardrobeKit
@@ -51,4 +52,5 @@ jobs:
           xcodebuild test -project ios/Wardrobe.xcodeproj -scheme Wardrobe \
             -destination "platform=iOS Simulator,id=$device" \
             -destination-timeout 120 -parallel-testing-enabled NO \
+            -disableAutomaticPackageResolution \
             -only-testing:WardrobeTests CODE_SIGNING_ALLOWED=NO
