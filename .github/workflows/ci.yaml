@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/aube-action@c0d7e61d732be4362538a371e6d9a910d2cb5be8 # v1.1.2
+      - uses: jdx/aube-action@18ef59f1c9b3ecf0d81ab69981f8a01916cb5c4c # v1.1.4
         with:
           version: "2.9.0"
           node-version: auto
@@ -166,7 +166,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.image.outputs.artifact-id }}
           path: ${{ runner.temp }}
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
         with:
           version: 1.3.6
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
@@ -222,7 +222,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.image.outputs.artifact-id }}
           path: ${{ runner.temp }}
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
         with:
           version: 1.3.6
       - name: Publish to GHCR
