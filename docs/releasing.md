@@ -17,9 +17,10 @@ keeps them in sync via `release-please-config.json`.
 3. `release.yaml` checks that the tag matches all version files and `CHANGELOG.md`,
    builds and pushes `ghcr.io/gpdl49/wardrobe:x.y.z` and `:x.y` (no `:x.y` for
    pre-releases), then publishes the release with the changelog section as notes.
-4. The same merge to `main` changes `ios/project.yml`, so `.github/workflows/ios.yaml`
-   uploads that marketing version to TestFlight. Build numbers are the `ios.yaml` run
-   number. Every push to `main` still publishes `:main` images via `ci.yaml`.
+4. The same merge changes `ios/project.yml`, which triggers the Xcode Cloud
+   delivery workflow when the [iOS setup](ios/setup.md) is active. Xcode Cloud
+   signs and uploads the new marketing version and allocates its build number.
+   Every push to `main` still publishes `:main` images via `ci.yaml`.
 5. **`Release-As: x.y.z`** in a commit message on `main` (an empty `chore:` commit
    works) pins the next release version.
 6. **Trial build:** run `release.yaml` manually on a branch. It builds the image
