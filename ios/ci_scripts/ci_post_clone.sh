@@ -34,3 +34,4 @@ curl --fail --silent --show-error --location --retry 3 \
 sed "s/^    WARDROBE_OIDC_CLIENT_ID: \"\"$/    WARDROBE_OIDC_CLIENT_ID: \"$IOS_OIDC_CLIENT_ID\"/" project.yml > "$spec"
 grep -Fxq "    WARDROBE_OIDC_CLIENT_ID: \"$IOS_OIDC_CLIENT_ID\"" "$spec"
 "$tool_dir/xcodegen/bin/xcodegen" generate --spec "$spec" --project "$PWD"
+"$PWD/scripts/install-package-resolved.sh"
