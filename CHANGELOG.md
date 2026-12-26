@@ -6,6 +6,20 @@ version, following [Semantic Versioning](https://semver.org/). After 1.0.0,
 [Conventional Commit](https://www.conventionalcommits.org/) titles of merged PRs; see
 [docs/releasing.md](docs/releasing.md#releases-maintainers).
 
+## [1.5.0](https://github.com/gpdl49/wardrobe/compare/v1.4.0...v1.5.0) (2026-12-26)
+
+
+### Added
+
+* **api:** add read-only MCP server pilot for wardrobe lookups ([#56](https://github.com/gpdl49/wardrobe/issues/56)) ([9410826](https://github.com/gpdl49/wardrobe/commit/941082645a9919b89193588badea417fd867a0f2))
+* **api:** add Wardrobe native access-token gateway ([#47](https://github.com/gpdl49/wardrobe/issues/47)) ([22a3906](https://github.com/gpdl49/wardrobe/commit/22a3906f3bc647ff4f1227721b9ecb60df15c597))
+* **ios:** use the native Wardrobe API and shared sign-in ([#48](https://github.com/gpdl49/wardrobe/issues/48)) ([4e666fd](https://github.com/gpdl49/wardrobe/commit/4e666fdf9f95353ff8cf458acfe8a3270153c205))
+
+
+### Fixed
+
+* **ios:** install the app package lockfile for Xcode Cloud ([#59](https://github.com/gpdl49/wardrobe/issues/59)) ([db92883](https://github.com/gpdl49/wardrobe/commit/db9288361103f010e38547c2d6ae183668eb98c9))
+
 ## [1.4.0](https://github.com/gpdl49/wardrobe/compare/v1.3.0...v1.4.0) (2026-11-25)
 
 
